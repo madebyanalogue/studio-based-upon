@@ -21,9 +21,12 @@
           v-if="hasImage"
           class="product-card__image"
           :class="{ 'product-card__image--cover': imageIndex > 0 }"
-          :src="activeImage"
+          :src="previewSrc"
+          :srcset="imageSrcSet || undefined"
+          sizes="(max-width: 767px) 100vw, (max-width: 1399px) 33vw, 20vw"
           :alt="item.title"
           loading="lazy"
+          decoding="async"
           draggable="false"
           @error="imageBroken = true"
         />
@@ -67,7 +70,13 @@ import { PRODUCT_TYPE_FILTERS, type FormalItem } from '~/composables/demoData'
 import { productPath, productSlug as resolveProductSlug } from '~/composables/useProductCatalog'
 import type { LibraryItem } from '~/composables/useLibraryCatalog'
 import { uniqueImageUrls, productGalleryFrames } from '~/composables/productImages'
-import { IMAGE_WIDTH, imageAssetKey } from '~/composables/useSanityImage'
+import {
+  IMAGE_WIDTH,
+  IMAGE_PREVIEW_QUALITY,
+  imageAssetKey,
+  thumbSrcSet,
+  withImageWidth,
+} from '~/composables/useSanityImage'
 
 const props = withDefaults(
   defineProps<{
@@ -129,6 +138,11 @@ watch(
     if (isImageLocked.value) return
     if (value?.productId !== props.item._id) return
     const urls = projectImages.value
+    if (value.index >= 0 && value.index < urls.length) {
+      returnedSrc.value = null
+      imageIndex.value = value.index
+      return
+    }
     if (value.src) {
       const key = imageAssetKey(value.src)
       const match = urls.findIndex((url) => imageAssetKey(url) === key)
@@ -140,8 +154,6 @@ watch(
       returnedSrc.value = value.src
       return
     }
-    returnedSrc.value = null
-    if (value.index >= 0 && value.index < urls.length) imageIndex.value = value.index
   },
 )
 
@@ -204,11 +216,18 @@ const heroImages = computed(() =>
 const activeImage = computed(
   () => returnedSrc.value || projectImages.value[imageIndex.value] || props.imageUrl || '',
 )
+/** Tiny Sanity derivative — paints first on weak wifi; srcset upgrades to thumb. */
+const previewSrc = computed(() =>
+  activeImage.value
+    ? withImageWidth(activeImage.value, IMAGE_WIDTH.preview, IMAGE_PREVIEW_QUALITY)
+    : '',
+)
+const imageSrcSet = computed(() => thumbSrcSet(activeImage.value))
 const imageBroken = ref(false)
 watch(activeImage, () => {
   imageBroken.value = false
 })
-const hasImage = computed(() => Boolean(activeImage.value) && !imageBroken.value)
+const hasImage = computed(() => Boolean(previewSrc.value) && !imageBroken.value)
 
 const activeHeroImage = computed(
   () => returnedSrc.value || heroImages.value[imageIndex.value] || activeImage.value || '',

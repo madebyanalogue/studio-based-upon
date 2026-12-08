@@ -64,6 +64,11 @@ const UNDO_REMOVE_MS = 5000
 /** Thumb fade back in after a fly lands — arrows ride the same curve. */
 export const FLY_RETURN_FADE_MS = 2000
 
+/** Phone cart — no pile, no Flip, no thumb dim. Keep in sync with BucketStack. */
+export const BUCKET_PHONE_MQ = '(max-width: 767px)'
+export const isPhoneBucketUi = () =>
+  import.meta.client && window.matchMedia(BUCKET_PHONE_MQ).matches
+
 /** `<>` arrows sit outside the thumb, so they need hiding alongside it during a fly. */
 const cycleControlFor = (source: HTMLElement | null) => {
   const card = source?.closest('.grid-item, .product-card')
@@ -831,12 +836,14 @@ export const useBucket = () => {
         .find((b) => b.id === boardId)
         ?.items.some((i) => i.id === normalized.id) ?? false
     let queuedFly = false
-    // Fly only when adding — never when unhearting / removing
+    // Fly only when adding — never when unhearting / removing.
+    // Phone: skip the flyer, pile, and thumb opacity — heart + count only.
     if (
       !alreadySaved &&
       bucketUiVersion.value === 'v2' &&
       opts?.source &&
-      import.meta.client
+      import.meta.client &&
+      !isPhoneBucketUi()
     ) {
       const rect = opts.source.getBoundingClientRect()
       if (rect.width > 0 && rect.height > 0) {
@@ -856,7 +863,7 @@ export const useBucket = () => {
           },
         }
       }
-    } else if (alreadySaved && opts?.source && import.meta.client) {
+    } else if (alreadySaved && opts?.source && import.meta.client && !isPhoneBucketUi()) {
       // Fade original back in on unheart
       const el = opts.source
       el.style.transition = 'opacity 0.35s ease'
@@ -1215,6 +1222,10 @@ export const useBucket = () => {
   /** Open selections cart — Flip from pile when v2 is registered. */
   const openSelectionStack = () => {
     useStackChrome().setStackChromeVisible(true)
+    if (isPhoneBucketUi()) {
+      openDrawer('selections')
+      return
+    }
     if (animatedOpenHandler) {
       animatedOpenHandler()
       return

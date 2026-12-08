@@ -1153,6 +1153,10 @@ const pileAnchor = ref<DOMRect | null>(null)
 /** Item ids mid fly-in — hidden from the pile until the flyer lands. */
 const arrivingIds = ref<string[]>([])
 const isFlipping = ref(false)
+const NARROW_CART_MQ = '(max-width: 767px)'
+const narrowCart = ref(
+  import.meta.client ? window.matchMedia(NARROW_CART_MQ).matches : false,
+)
 /** Stage DOM mounted (grid stays until fade-out finishes). */
 const stagePresent = ref(false)
 /** CSS fade class — toggled after mount / before unmount so opacity can transition. */
@@ -1902,6 +1906,7 @@ const boardColumnItems = (board: { id: string; items: typeof items.value }) => {
 
 const showRail = computed(
   () =>
+    !narrowCart.value &&
     !boardsCartRevealing.value &&
     (keepPileForFlip.value ||
       isMoodboard.value ||
@@ -2547,11 +2552,6 @@ const CART_LAYOUTS = [
   { id: 'grid', label: 'Grid' },
   { id: 'lightbox', label: 'Lightbox' },
 ] as const
-const NARROW_CART_MQ = '(max-width: 767px)'
-const narrowCart = ref(false)
-if (import.meta.client) {
-  narrowCart.value = window.matchMedia(NARROW_CART_MQ).matches
-}
 const cartLayoutOptions = computed(() =>
   narrowCart.value ? CART_LAYOUTS.filter((option) => option.id !== 'freeform') : CART_LAYOUTS,
 )
@@ -7123,6 +7123,7 @@ const revealStage = async () => {
       resolve()
     })
   })
+  if (narrowCart.value) return
   await wait(BACKDROP_OPEN_MS)
 }
 
@@ -7569,6 +7570,21 @@ const finishClose = async () => {
 
 const closeToPile = async (opts?: { handoffBackdrop?: boolean }) => {
   if (lbCloseLock) return
+  if (narrowCart.value) {
+    if (!isOpen.value && !stagePresent.value) return
+    dismissDrawer()
+    controlsVisible.value = false
+    enquiryVisible.value = false
+    gridLinesVisible.value = false
+    cellsReady.value = false
+    softEnter.value = false
+    stageVisible.value = false
+    stagePresent.value = false
+    flipSurface.value = 'pile'
+    keepPileForFlip.value = false
+    unlockStackLayout()
+    return
+  }
   const handoff = !!opts?.handoffBackdrop
   const hasFlipContent = items.value.length > 0
 
@@ -8124,6 +8140,10 @@ watch(
   pendingFly,
   (payload) => {
     if (!payload) return
+    if (narrowCart.value) {
+      consumePendingFly()
+      return
+    }
     const next = consumePendingFly()
     if (!next) return
     markArriving(next.itemId)
@@ -8154,6 +8174,13 @@ watch(isOpen, async (open) => {
   controlsVisible.value = false
   gridLinesVisible.value = false
   flipSurface.value = 'cells'
+  if (narrowCart.value) {
+    await revealStage()
+    if (!isOpen.value) return
+    cellsReady.value = true
+    controlsVisible.value = true
+    return
+  }
   scheduleControlsFadeIn()
   await revealStage()
   if (!isOpen.value || isFlipping.value) return
@@ -11226,6 +11253,32 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 767px) {
+  .stack:not(.stack--open) {
+    display: none;
+  }
+
+  .stack,
+  .stack.stack--open {
+    top: var(--header-height);
+  }
+
+  .stack__toolbar {
+    top: var(--header-height);
+    border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  }
+
+  .stack__stage,
+  .stack__stage--visible {
+    transform: none;
+    transition: none;
+  }
+
+  .stack__backdrop,
+  .stack__stage--visible .stack__backdrop {
+    opacity: 1;
+    transition: none;
+  }
+
   .stack__controls {
     width: auto;
     left: var(--gutter);

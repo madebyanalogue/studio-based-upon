@@ -5,6 +5,7 @@
   --home-bg-dark: #000000;
   --text-dark: #111111;
   --bg-light: #f1ede4;
+  --bg-light: #eee;
   --text-light: #f1ede4;
 
   /* Intro field uses the backgrounds above. Figure is the 3D form. */
@@ -96,9 +97,7 @@ html.dark {
 }
 
 /*
- * TEMP: homepage / intro field is pure black — keep dark UI tokens + cream
- * on --home-bg-dark. Remove when the home field softens again.
- * (html.dark is also forced on / via useTheme while this stands.)
+ * Dark homepage / intro field stays pure black, independent of site --bg-dark.
  */
 html.dark.homepage-intro,
 html.dark:has(body.infinite-slider-active) {

@@ -122,7 +122,7 @@ html.pdp-related-rail-open .product-overlay {
   background: var(--background-color);
   opacity: 0;
   /* Fixed duration — don’t rely on --theme-ms (0 until theme-ready) */
-  transition: opacity var(--backdrop-open-ms, 0.18s) ease;
+  transition: opacity var(--backdrop-open-ms, 0.8s) ease;
 }
 
 /* Fade-out after the close flyer lands — timing from PRODUCT_OVERLAY_BACKDROP_CLOSE_MS */
@@ -148,7 +148,7 @@ html.pdp-related-rail-open .product-overlay {
   overflow: hidden;
   background: transparent;
   /* Match backdrop fade — don’t use --theme-ms (can be 0) */
-  transition: background var(--backdrop-open-ms, 0.18s) ease;
+  transition: background var(--backdrop-open-ms, 0.8s) ease;
 }
 
 .product-overlay:not(.product-overlay--flipping) .product-overlay__panel {

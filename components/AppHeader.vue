@@ -273,6 +273,7 @@
       </div>
     </div>
   </header>
+
 </template>
 
 <script setup lang="ts">
@@ -531,9 +532,16 @@ const onNewSelection = () => {
   right: 0;
   z-index: 500;
   background: transparent;
+  color: inherit;
   transition:
     left 0.4s cubic-bezier(0.22, 1, 0.36, 1),
     right 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+    background var(--theme-ms) var(--theme-ease),
+    color var(--theme-ms) var(--theme-ease);
+}
+
+.header__sheet {
+  transition:
     background var(--theme-ms) var(--theme-ease),
     color var(--theme-ms) var(--theme-ease);
 }
@@ -1065,7 +1073,7 @@ html.archive-header-shift .header--product-page .header__wordmark {
   height: 2.25rem;
   margin: 0;
   padding: 0;
-  color: var(--charcoal);
+  color: inherit;
 }
 
 .header__menu-bars,
@@ -1163,7 +1171,7 @@ html.archive-header-shift .header--product-page .header__wordmark {
     min-width: 1.7rem;
     margin: 0;
     padding: 0 0.15rem;
-    color: var(--charcoal);
+    color: inherit;
   }
 
   .header__heart-icon {
@@ -1244,7 +1252,7 @@ html.archive-header-shift .header--product-page .header__wordmark {
     letter-spacing: 0.16em;
     line-height: 1;
     text-transform: uppercase;
-    color: var(--charcoal);
+    color: inherit;
     opacity: 0.45;
   }
 
@@ -1266,7 +1274,7 @@ html.archive-header-shift .header--product-page .header__wordmark {
     position: relative;
     padding: 0.45rem 0;
     font-size: var(--text-sm);
-    color: var(--charcoal);
+    color: inherit;
     text-align: left;
   }
 
@@ -1289,9 +1297,64 @@ html.archive-header-shift .header--product-page .header__wordmark {
 }
 
 @media (max-width: 767px) {
+  .header {
+    background: var(--background-color);
+  }
+
+  .header--cart-open {
+    z-index: 500;
+    pointer-events: auto;
+  }
+
+  .header--menu-open {
+    background: var(--background-color);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .header__inner {
+    display: flex;
+    grid-template-columns: none;
+    justify-content: space-between;
+    gap: 0.65rem;
+  }
+
+  .header__menu-btn {
+    order: 2;
+    margin-left: auto;
+    justify-self: end;
+  }
+
+  .header__actions {
+    order: 1;
+    flex: 1;
+    display: flex;
+    margin-right: 0.35rem;
+    justify-self: start;
+  }
+
+  .header__cta {
+    width: 100%;
+    justify-content: space-between;
+    gap: 0.55rem;
+  }
+
+  .header__enquire {
+    order: -1;
+  }
+
+  .header__heart-btn,
+  .header__cart-rule {
+    display: none;
+  }
+
   .header__enquire,
   .header__cart-count {
     padding: 0.4rem 0.65rem;
+  }
+
+  .header__sheet {
+    background: var(--background-color);
   }
 }
 </style>

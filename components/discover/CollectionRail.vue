@@ -6,19 +6,20 @@
     :class="[
       `collection-rail--${displayMode}`,
       {
-        'collection-rail--hot': isPreview || isActive || isClosing,
-        'collection-rail--active': isActive,
+        'collection-rail--hot': !isCompact && (isPreview || isActive || isClosing),
+        'collection-rail--active': !isCompact && isActive,
+        'collection-rail--simple': isCompact,
       },
     ]"
     :aria-label="collection.title"
     :style="{ '--rail-end-aspect': lastCardAspect }"
     :data-typology-rail="myId"
-    :data-cursor="isActive || isClosing ? 'default' : undefined"
+    :data-cursor="!isCompact && (isActive || isClosing) ? 'default' : undefined"
     @pointerleave="onRailPointerLeave"
   >
-    <header class="collection-rail__header" aria-hidden="true">
+    <header class="collection-rail__header" :aria-hidden="isCompact ? undefined : 'true'">
       <div class="collection-rail__heading">
-        <h2 class="collection-rail__title serif">{{ collection.title }}</h2>
+        <h2 class="collection-rail__title serif h4">{{ collection.title }}</h2>
       </div>
     </header>
 
@@ -30,7 +31,7 @@
       <div
         ref="trackEl"
         class="collection-rail__track"
-        :data-cursor="isActive ? 'close-label' : undefined"
+        :data-cursor="!isCompact && isActive ? 'close-label' : undefined"
       >
         <div
           class="collection-rail__lead"
@@ -48,16 +49,21 @@
           }"
           :artwork="artwork"
           :style="{ '--card-aspect': cardAspect(artwork.cardRatio) }"
-          :trigger="!controlsReady"
-          :controls="controlsReady"
+          :trigger="!isCompact && !controlsReady"
+          :controls="isCompact || controlsReady"
           circle-cursor
+          :priority="index < 2"
           :sequence="railSequence"
-          :hit-label="index === 0 && !controlsReady ? `Show ${collection.title}` : ''"
+          :hit-label="!isCompact && index === 0 && !controlsReady ? `Show ${collection.title}` : ''"
           :cursor-label="cardCursorLabel(index, artwork.title)"
           @pointerenter="index === 0 && !controlsReady && onTriggerPointerEnter()"
           @activate="onActivate(index)"
         />
-        <div class="collection-rail__tail" data-cursor="close-label" aria-hidden="true" />
+        <div
+          class="collection-rail__tail"
+          data-cursor="close-label"
+          aria-hidden="true"
+        />
       </div>
     </div>
   </section>
@@ -85,6 +91,28 @@ const props = withDefaults(
   }>(),
   { displayMode: 'gallery' },
 )
+
+const COMPACT_QUERY = '(max-width: 899px)'
+const isCompactNow = () =>
+  import.meta.client && window.matchMedia(COMPACT_QUERY).matches
+const isCompact = ref(false)
+let compactQuery: MediaQueryList | null = null
+
+const syncCompact = () => {
+  const next = isCompactNow()
+  if (isCompact.value === next) {
+    if (next) destroyRailLenis()
+    return
+  }
+  isCompact.value = next
+  if (next) {
+    destroyRailLenis()
+    return
+  }
+  nextTick(() => {
+    if (!isCompactNow()) initRailLenis()
+  })
+}
 
 /** Width ÷ height, so an open card can be sized from a shared height. */
 const cardAspect = (ratio?: string) => {
@@ -127,7 +155,7 @@ const controlsReady = ref(false)
 const isClosing = ref(false)
 /** Closed triggers say Explore. Drop it as soon as this row is opening. */
 const cardCursorLabel = (index: number, _title: string) => {
-  if (index !== 0) return ''
+  if (isCompact.value || index !== 0) return ''
   if (isActive.value || isClosing.value || typologyActiveRailId.value === myId) return ''
   return ''
 }
@@ -601,6 +629,7 @@ const onActiveWheel = (event: WheelEvent) => {
 }
 
 const onTriggerPointerEnter = () => {
+  if (isCompactNow()) return
   if (typologyRowsLocked.value && typologyActiveRailId.value !== myId) return
   isPreview.value = true
   rowHover?.setHoveredTitle(props.collection?.title || null)
@@ -663,7 +692,16 @@ const finishAlignScroll = () =>
     requestAnimationFrame(step)
   })
 
+const { open: openProduct } = useProductOverlay()
+
 const onActivate = async (cardIndex = 0) => {
+  if (isCompactNow()) {
+    const artwork = props.collection?.artworks?.[cardIndex]
+    if (artwork?.slug) {
+      openProduct(artwork.slug, { sequence: railSequence.value })
+    }
+    return
+  }
   if (engaged || isActive.value || isClosing.value) return
   if (typologyRowsLocked.value && typologyActiveRailId.value !== myId) return
   engaged = true
@@ -720,7 +758,7 @@ const onActivate = async (cardIndex = 0) => {
 }
 
 const initRailLenis = () => {
-  if (!import.meta.client) return
+  if (!import.meta.client || isCompactNow()) return
   const wrapper = scrollerEl.value
   const content = trackEl.value
   if (!wrapper || !content) return
@@ -758,13 +796,18 @@ const onWindowResize = () => {
 }
 
 onMounted(() => {
+  compactQuery = window.matchMedia(COMPACT_QUERY)
+  syncCompact()
+  compactQuery.addEventListener('change', syncCompact)
   nextTick(() => {
-    initRailLenis()
+    if (!isCompactNow()) initRailLenis()
   })
   window.addEventListener('resize', onWindowResize)
 })
 
 onBeforeUnmount(() => {
+  compactQuery?.removeEventListener('change', syncCompact)
+  compactQuery = null
   window.removeEventListener('resize', onWindowResize)
   activateGen += 1
   scrollGen += 1
@@ -786,6 +829,7 @@ watch([isPreview, isActive], () => {
 })
 
 watch(typologyActiveRailId, (id) => {
+  if (isCompactNow()) return
   if (id === myId && !engaged && !isActive.value && !isClosing.value) {
     void onActivate()
     return
@@ -798,7 +842,7 @@ watch(
   () => props.collection?.artworks.map((a) => a.id).join('|'),
   async () => {
     await nextTick()
-    if (!scrollerEl.value || !trackEl.value) {
+    if (isCompactNow() || !scrollerEl.value || !trackEl.value) {
       destroyRailLenis()
       return
     }
@@ -993,15 +1037,85 @@ watch(
 
 @media (max-width: 899px) {
   .collection-rail {
-    --rail-cols: 3.5;
-    --rail-gaps: 3;
+    --rail-card-width: calc(100vw - (var(--gutter) * 2) - 2.5rem);
+    --discover-rail-gap: 12px;
+    padding: 0;
+    margin: 0 0 2.5rem;
+    transition: none;
   }
-}
 
-@media (max-width: 599px) {
-  .collection-rail {
-    --rail-cols: 2.25;
-    --rail-gaps: 2;
+  .collection-rail__header {
+    position: static;
+    width: auto;
+    height: auto;
+    padding: 1.75rem var(--gutter) 1.65rem;
+    margin: 0;
+    overflow: visible;
+    clip: auto;
+    clip-path: none;
+    white-space: normal;
+    border: 0;
+  }
+
+  .collection-rail__title {
+    margin: 0;
+    max-width: 100%;
+    transform: none;
+    font-size: var(--title-page);
+    line-height: var(--title-page-leading);
+  }
+
+  .collection-rail__lead,
+  .collection-rail__tail {
+    display: none;
+  }
+
+  .collection-rail__scroller,
+  .collection-rail:not(.collection-rail--active) .collection-rail__scroller,
+  .collection-rail--active .collection-rail__scroller {
+    overflow-x: auto;
+    overflow-y: hidden;
+    touch-action: auto;
+    overscroll-behavior-x: contain;
+  }
+
+  .collection-rail__track {
+    align-items: flex-end;
+    gap: var(--discover-rail-gap);
+    padding: 0 var(--gutter);
+    box-sizing: border-box;
+  }
+
+  .collection-rail__card,
+  .collection-rail__card--trigger,
+  .collection-rail--hot .collection-rail__card,
+  .collection-rail--active .collection-rail__card {
+    width: var(--rail-card-width);
+    opacity: 1;
+    pointer-events: auto;
+    overflow: visible;
+    transition: none;
+  }
+
+  .collection-rail__card :deep(.discover-card__media) {
+    width: 100%;
+    height: auto;
+    aspect-ratio: var(--discover-card-ratio, 3 / 2);
+  }
+
+  .collection-rail__card :deep(.discover-card__meta) {
+    position: static;
+    top: auto;
+    opacity: 1;
+    padding: 18px 0 15px;
+    transition: none;
+  }
+
+  .collection-rail__card :deep(.discover-card__title),
+  .collection-rail__card :deep(.discover-card__subtitle),
+  .collection-rail__card :deep(.discover-card__meta) {
+    font-size: clamp(8px, 1vw, 9.5px);
+    letter-spacing: 0.125em;
   }
 }
 

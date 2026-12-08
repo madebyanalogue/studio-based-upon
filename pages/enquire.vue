@@ -181,7 +181,7 @@
 
       <div class="enquire__field enquire__attach" :class="{ 'enquire__attach--open': selectionsOpen }">
         <button type="button" class="enquire__attach-trigger enquire__attach-sizer" tabindex="-1" aria-hidden="true">
-          <span class="interface">Include selections</span>
+          <span class="interface">include my selections</span>
           <span class="enquire__attach-mark" aria-hidden="true" />
         </button>
         <div ref="selectionsSheetEl" class="enquire__attach-sheet">
@@ -191,7 +191,7 @@
           :aria-expanded="selectionsOpen"
           @click="toggleSelections"
         >
-          <span class="interface">Include selections</span>
+          <span class="interface">include my selections</span>
           <span class="enquire__attach-mark" aria-hidden="true" />
         </button>
         <div class="enquire__attach-panel">

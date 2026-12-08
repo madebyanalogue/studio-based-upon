@@ -1397,7 +1397,25 @@ html.precrafted-loop-lock body {
 .precrafted {
   --precrafted-gap: calc(var(--gutter) * 2.5);
   --precrafted-track-height: 100dvh;
+  --precrafted-start-gap: 80px;
   --text-base:15px;
+  position: relative;
+  isolation: isolate;
+}
+
+.precrafted::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: var(--background-color);
+}
+
+.precrafted-h,
+.precrafted-m {
+  position: relative;
+  z-index: 1;
 }
 
 .precrafted-dial {
@@ -1437,7 +1455,8 @@ html.precrafted-loop-lock body {
   min-height: 0;
   box-sizing: border-box;
   will-change: transform;
-  padding-left: var(--gutter);
+  /* Match the closed corner pile (one stack cell) plus a clear gap. */
+  padding-left: calc(var(--stack-clearance) + var(--precrafted-start-gap));
 }
 
 .precrafted-h__lede {
@@ -1447,6 +1466,10 @@ html.precrafted-loop-lock body {
   font-family: var(--serif);
   color: var(--muted);
     max-width: 40rem;
+    transition: color 2s ease;
+}
+.precrafted-h__lede:hover {
+  color: var(--charcoal);
 }
 .precrafted-h__lede :deep(p) {
   line-height: 1.4;

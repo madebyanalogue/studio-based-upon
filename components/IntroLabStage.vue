@@ -26,7 +26,8 @@
 </template>
 
 <script setup lang="ts">
-const BACKDROP = '/intro/intro-backdrop-2.jpg'
+const BACKDROP_DARK = '/intro/intro-backdrop-2.jpg'
+const BACKDROP_LIGHT = '/intro/intro-light.jpg'
 /** Upscaled high-pass map (5480²) — not the small preview. */
 const MAP = '/intro/intro-dark-map.jpg'
 
@@ -178,6 +179,7 @@ const pickBloomUv = () => ({
 })
 const pickDarkenUv = (jitter = 0.1) => pickFromZones(DARKEN_ZONES, jitter)
 
+const { isDark } = useTheme()
 const stageEl = ref<HTMLElement | null>(null)
 const baseEl = ref<HTMLCanvasElement | null>(null)
 const revealEl = ref<HTMLCanvasElement | null>(null)
@@ -186,6 +188,8 @@ const darkenEl = ref<HTMLCanvasElement | null>(null)
 const visible = ref(false)
 
 let colorImg: HTMLImageElement | null = null
+let colorImgDark: HTMLImageElement | null = null
+let colorImgLight: HTMLImageElement | null = null
 let mapImg: HTMLImageElement | null = null
 let imagesReady = false
 
@@ -866,15 +870,34 @@ const seedOpening = () => {
   seedBloomAuto()
 }
 
+const plateForTheme = () => (isDark.value ? colorImgDark : colorImgLight)
+
+const applyPlate = () => {
+  const plate = plateForTheme() || colorImgDark || colorImgLight
+  if (!plate) return
+  colorImg = plate
+  bakeDarkenPlate()
+  paintBase()
+  if (props.overlay) paintRevealLayer()
+}
+
 const start = async () => {
   if (running) return
   if (!props.active) return
   if (!imagesReady) {
-    const [color, map] = await Promise.all([loadImage(BACKDROP), loadImage(MAP)])
-    if (!color) return
-    colorImg = color
+    const [dark, light, map] = await Promise.all([
+      loadImage(BACKDROP_DARK),
+      loadImage(BACKDROP_LIGHT),
+      loadImage(MAP),
+    ])
+    colorImgDark = dark
+    colorImgLight = light
     mapImg = map
+    colorImg = plateForTheme() || dark || light
+    if (!colorImg) return
     imagesReady = true
+  } else {
+    applyPlate()
   }
   if (!props.active) return
   await nextTick()
@@ -940,6 +963,11 @@ watch(
   },
 )
 
+watch(isDark, () => {
+  if (!imagesReady) return
+  applyPlate()
+})
+
 watch(
   () => props.mono,
   () => {
@@ -964,10 +992,12 @@ onUnmounted(() => {
   inset: 0;
   z-index: 0;
   overflow: hidden;
-  background: #000;
+  background: var(--cream);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 1.4s cubic-bezier(0.22, 1, 0.36, 1);
+  transition:
+    opacity 1.4s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color var(--theme-ms) var(--theme-ease);
 }
 
 .intro-lab-stage.is-in {

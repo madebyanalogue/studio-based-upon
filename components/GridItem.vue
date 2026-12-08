@@ -126,13 +126,13 @@ watch(
     const urls = projectImages.value
     let nextIndex = imageIndex.value
     let nextReturned: string | null = null
-    if (value.src) {
+    if (value.index >= 0 && value.index < urls.length) {
+      nextIndex = value.index
+    } else if (value.src) {
       const key = imageAssetKey(value.src)
       const match = urls.findIndex((url) => imageAssetKey(url) === key)
       if (match >= 0) nextIndex = match
       else nextReturned = value.src
-    } else if (value.index >= 0 && value.index < urls.length) {
-      nextIndex = value.index
     }
     if (nextIndex === imageIndex.value && nextReturned === returnedSrc.value) return
     // Capture height before src swap so Flip-close can bottom-anchor like cycle()

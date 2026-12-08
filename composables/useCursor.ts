@@ -131,7 +131,7 @@ export const useCursor = () => {
         if (preset.value) preset.value = null
         return
       }
-      if (node.closest('.header, .homepage-intro__theme, .homepage-intro__skip, .homepage-intro__next, .homepage-intro__product')) {
+      if (node.closest('.header, .homepage-intro__theme, .image-intro__theme, .homepage-intro__skip, .homepage-intro__next, .homepage-intro__product')) {
         native.value = false
         suppressLabel.value = true
         bare.value = false

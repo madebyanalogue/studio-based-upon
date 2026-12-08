@@ -1,17 +1,9 @@
-import { isHomepagePath } from '~/composables/useHomepagePreloader'
-
 export type ThemeMode = 'light' | 'dark'
 
 const STORAGE_KEY = 'basedupon:theme'
 
-/**
- * TEMP: pure-black homepage field needs dark chrome.
- * Flip to false (or delete) when --home-bg-dark is no longer #000.
- */
-const FORCE_HOME_DARK_UI = true
-
 const forceDarkPath = (path: string) =>
-  (FORCE_HOME_DARK_UI && isHomepagePath(path)) || path === '/webgl' || path.startsWith('/webgl/')
+  path === '/webgl' || path.startsWith('/webgl/')
 
 const readStored = (): ThemeMode | null => {
   if (!import.meta.client) return null

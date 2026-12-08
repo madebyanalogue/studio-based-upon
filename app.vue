@@ -9,7 +9,7 @@
   <div v-if="preloaderReady" id="app">
     <ClientOnly>
       <IntroLabStage
-        v-if="introGroundOn"
+        v-if="introGroundOn && isDark"
         :active="introGround.live"
         :mono="introGroundMono"
         :overlay="true"
@@ -72,6 +72,7 @@ const { initStackChrome } = useStackChrome()
 const route = useRoute()
 const { isOpen: enquireOpen, close: closeEnquire } = useEnquireSheet()
 
+const { isDark } = useTheme()
 const { phase: introPhase, ground: introGround } = useHomepageIntro()
 const introActive = computed(
   () =>

@@ -2,7 +2,11 @@
   <div
     ref="pageEl"
     class="discover-page"
-    :class="{ 'discover-page--enter': pageEntering, 'discover-page--settled': pageSettled }"
+    :class="{
+      'discover-page--enter': pageEntering && !compact,
+      'discover-page--settled': pageSettled || compact,
+      'discover-page--simple': compact,
+    }"
   >
     <svg
       class="discover-page__title-filter"
@@ -27,6 +31,11 @@
         </filter>
       </defs>
     </svg>
+
+    <header class="discover-page__intro">
+      <h1 class="interface discover-page__heading">Spaces</h1>
+      <p class="mono-copy discover-page__lede">{{ pageLede }}</p>
+    </header>
 
     <h2
       ref="titleEl"
@@ -68,6 +77,12 @@ definePageMeta({
   pageTransition: false,
 })
 
+const COMPACT_QUERY = '(max-width: 899px)'
+const isCompactNow = () =>
+  import.meta.client && window.matchMedia(COMPACT_QUERY).matches
+const compact = ref(false)
+let compactQuery: MediaQueryList | null = null
+
 const TITLE_BLUR_MAX = 75
 const TITLE_GOOEY_OUT_DUR = 0.65
 const TITLE_GOOEY_IN_DUR = 2.4
@@ -79,9 +94,14 @@ const TITLE_GOOEY_SCROLL_VH = 1
 const TITLE_GOOEY_CLEARANCE = 28
 
 const { page } = useCuratedDiscover()
+const pageLede = computed(
+  () =>
+    page.value.heroBody?.trim() ||
+    'Explore works through curated collections of space, material and form.',
+)
 
 useHead(() => ({
-  title: page.value.seoTitle || 'Typology — Studio Based Upon',
+  title: page.value.seoTitle || 'Spaces — Studio Based Upon',
   meta: page.value.seoDescription
     ? [{ name: 'description', content: page.value.seoDescription }]
     : [],
@@ -360,6 +380,7 @@ const hideTitleGooey = async () => {
 }
 
 const setHoveredTitle = (title: string | null) => {
+  if (isCompactNow()) return
   if (title) {
     void swapTitleGooey(title)
     return
@@ -455,6 +476,11 @@ let enterCancelled = false
 
 const playPageEnter = async () => {
   if (!import.meta.client || !pageEl.value || enterStarted || enterCancelled) return
+  if (isCompactNow()) {
+    pageEntering.value = false
+    pageSettled.value = true
+    return
+  }
   let items = [
     ...pageEl.value.querySelectorAll<HTMLElement>('.discover-page__content > *'),
   ].map((row) => ({ row, target: rowWipeTarget(row) }))
@@ -556,6 +582,7 @@ const playPageEnter = async () => {
 }
 
 const playPageLeave = () => {
+  if (isCompactNow()) return Promise.resolve()
   if (leavePromise) return leavePromise
   leavePromise = (async () => {
     enterTween?.kill()
@@ -610,12 +637,18 @@ const playPageLeave = () => {
 
 onBeforeRouteLeave((to, from) => {
   if (isOverlayHistoryRestore() || to.path === from.path) return
+  if (isCompactNow()) return
   return playPageLeave()
 })
 
 /** Pad top/bottom so first & last thumbnails’ centers sit on the viewport midline. */
 const syncCenterPad = () => {
   if (!import.meta.client || !pageEl.value) return
+  if (isCompactNow()) {
+    pageEl.value.style.removeProperty('--rail-center-pad-top')
+    pageEl.value.style.removeProperty('--rail-center-pad-bottom')
+    return
+  }
 
   const anchors = [
     ...pageEl.value.querySelectorAll<HTMLElement>('.collection-rail__card--anchor'),
@@ -713,8 +746,26 @@ if (import.meta.client) {
   requestAnimationFrame(() => scrollPageToTop())
 }
 
+const onCompactChange = () => {
+  compact.value = compactQuery?.matches ?? isCompactNow()
+  if (compact.value) {
+    pageEntering.value = false
+    pageSettled.value = true
+    stopTitleScrub(false)
+  }
+  syncCenterPad()
+}
+
 onMounted(() => {
+  compactQuery = window.matchMedia(COMPACT_QUERY)
+  compact.value = compactQuery.matches
+  compactQuery.addEventListener('change', onCompactChange)
   nextTick(() => {
+    if (isCompactNow()) {
+      pageEntering.value = false
+      pageSettled.value = true
+      return
+    }
     observeCenterPad()
     scrollPageToTop()
     playPageEnter()
@@ -729,7 +780,7 @@ onMounted(() => {
 })
 
 watch(pageSettled, (settled) => {
-  if (settled) nextTick(() => observeCenterPad())
+  if (settled && !isCompactNow()) nextTick(() => observeCenterPad())
 })
 
 watch(
@@ -748,6 +799,7 @@ const syncOutsideCloseCursor = (locked: boolean) => {
 }
 
 watch(typologyRowsLocked, (locked) => {
+  if (isCompactNow()) return
   syncOutsideCloseCursor(locked)
   if (locked) startTitleScrub()
   else stopTitleScrub()
@@ -761,7 +813,7 @@ const stopPausedPointer = (event: Event) => {
 const pausedPointerEvents = ['pointerdown', 'pointerup', 'click', 'wheel', 'touchstart', 'touchmove'] as const
 
 const syncPointerPause = (paused: boolean) => {
-  if (!import.meta.client) return
+  if (!import.meta.client || isCompactNow()) return
   document.documentElement.classList.toggle('typology-pointer-paused', paused)
   for (const name of pausedPointerEvents) {
     if (paused) {
@@ -775,6 +827,8 @@ const syncPointerPause = (paused: boolean) => {
 watch(typologyPointerPaused, syncPointerPause)
 
 onBeforeUnmount(() => {
+  compactQuery?.removeEventListener('change', onCompactChange)
+  compactQuery = null
   enterCancelled = true
   syncOutsideCloseCursor(false)
   syncPointerPause(false)
@@ -817,6 +871,22 @@ onBeforeUnmount(() => {
 
 .discover-page:not(.discover-page--settled) :deep(.collection-rail .collection-rail__card--trigger) {
   pointer-events: none;
+}
+
+.discover-page__lede {
+  display: none;
+}
+
+.discover-page__heading {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .discover-page__title-filter {
@@ -918,15 +988,68 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 899px) {
+  .discover-page {
+    --discover-section-gap: 2.25rem;
+    --rail-center-pad-top: 0px;
+    --rail-center-pad-bottom: 0px;
+    padding-top: calc(var(--header-height) + 2rem);
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .discover-page__title-filter,
   .discover-page__row-title {
-    top: calc(var(--header-height) + 0.75rem);
-    max-width: calc(100% - 2 * var(--gutter));
+    display: none;
+  }
+
+  .discover-page__intro {
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+    padding: 0.75rem var(--gutter) 2rem;
+  }
+
+  .discover-page__heading {
+    position: static;
+    width: auto;
+    height: auto;
+    padding: 0;
+    margin: 0;
+    overflow: visible;
+    clip: auto;
+    clip-path: none;
+    white-space: normal;
+    border: 0;
+    max-width: 100%;
     transform: none;
-    font-size: clamp(1.75rem, 8vw, 2.75rem);
+  }
+
+  .discover-page__lede {
+    display: block;
+    margin: 0;
+    max-width: 34rem;
+    min-width: 0;
+    color: var(--muted);
   }
 
   .discover-page__content {
-    padding-top: 5.5rem;
+    padding-top: 0;
+    gap: 0;
+  }
+
+  .discover-page--enter .discover-page__content > * :deep(.discover-card__media),
+  .discover-page--enter .discover-page__content > * :deep(.story-break__media) {
+    clip-path: none;
+  }
+
+  .discover-page:not(.discover-page--settled)
+    :deep(.collection-rail .collection-rail__card--trigger) {
+    pointer-events: auto;
+  }
+
+  .discover-page__content :deep(.collection-rail),
+  .discover-page__content :deep(.discover-card__image),
+  .discover-page__content :deep(.discover-card__meta) {
+    transition: none;
   }
 }
 

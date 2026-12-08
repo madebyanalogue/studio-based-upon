@@ -56,6 +56,8 @@
   --text-xl: 1.8rem;
   --text-2xl: 2rem;
   --text-3xl: clamp(2rem, 4vw, 3.5rem);
+  --title-page: 9vw;
+  --title-page-leading: 0.8;
 }
 
 /* Optional Ashcroft display face — not toggled in the UI */
@@ -115,15 +117,20 @@ h1, h2, h3 {
 
 .page-title,
 .h1 {
-  font-size: 9vw;
+  font-size: var(--title-page);
+  line-height: var(--title-page-leading);
   padding-top: .12em;
   transform: translateX(calc(-.6% + -4px));
 }
 
 @media (max-width: 899px) {
+  :root {
+    --title-page: 28px;
+    --title-page-leading: 1.05;
+  }
+
   .page-title,
   .h1 {
-    font-size: clamp(2.75rem, 14vw, 5.5rem);
     transform: none;
   }
 

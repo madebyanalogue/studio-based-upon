@@ -2,7 +2,7 @@
   <div
     ref="rootEl"
     class="msel"
-    :class="{ 'msel--up': direction === 'up', 'msel--open': open }"
+    :class="{ 'msel--up': direction === 'up', 'msel--open': open, 'msel--plain': plain }"
     :style="{
       '--msel-gap': `${gap}px`,
       '--msel-panel-width': panelWidth ? `${panelWidth}px` : undefined,
@@ -63,7 +63,8 @@
           @click="toggle"
           @keydown="onTriggerKeydown"
         >
-          <div ref="rollerEl" class="msel__value-roller">
+          <span v-if="plain" class="msel__value">{{ selectedLabel }}</span>
+          <div v-else ref="rollerEl" class="msel__value-roller">
             <!-- Text is JS-driven so Vue model updates don't snap mid-roll. -->
             <span ref="valueEl" class="msel__value-face" />
             <span ref="valueNextEl" class="msel__value-face msel__value-face--next" aria-hidden="true" />
@@ -142,6 +143,8 @@ const props = withDefaults(
     duration?: number
     gap?: number
     stagger?: number
+    /** Instant panel, no morph — used on the phone archive bar. */
+    plain?: boolean
   }>(),
   {
     label: 'Filter',
@@ -149,6 +152,7 @@ const props = withDefaults(
     duration: 0.8,
     gap: 12,
     stagger: 0.02,
+    plain: false,
   },
 )
 
@@ -472,8 +476,33 @@ const spinCaret = (toOpen: boolean) => {
   })
 }
 
+const openMenuInstant = async () => {
+  setExpanded(true)
+  await nextTick()
+  const panel = panelEl.value
+  const inners = rootEl.value?.querySelectorAll<HTMLElement>('.msel__option-inner')
+  inners?.forEach((el, index) => {
+    gsap.set(el, { opacity: 1 })
+    optionReady.value[index] = true
+  })
+  if (panel) gsap.set(panel, { autoAlpha: 1 })
+  if (caretEl.value) gsap.set(caretEl.value, { rotation: 180 })
+  moveHighlight(selectedIndex.value, true)
+}
+
+const closeMenuInstant = (restoreFocus = true) => {
+  setExpanded(false)
+  if (panelEl.value) gsap.set(panelEl.value, { autoAlpha: 0 })
+  if (caretEl.value) gsap.set(caretEl.value, { rotation: 0 })
+  if (restoreFocus) triggerEl.value?.focus()
+}
+
 const openMenu = async () => {
   if (open.value) return
+  if (props.plain) {
+    await openMenuInstant()
+    return
+  }
   const trigger = triggerEl.value
   const panel = panelEl.value
   const panelBg = panelBgEl.value
@@ -575,6 +604,10 @@ const closeMenu = (
   { animateChip = true }: { animateChip?: boolean } = {},
 ) => {
   if (!open.value) return
+  if (props.plain) {
+    closeMenuInstant(restoreFocus)
+    return
+  }
   const trigger = triggerEl.value
   const panel = panelEl.value
   const panelBg = panelBgEl.value
@@ -764,7 +797,7 @@ const onResize = () => {
 watch(
   () => props.modelValue,
   () => {
-    if (selecting) return
+    if (selecting || props.plain) return
     const label = selectedLabel.value
     if (valueEl.value && valueEl.value.textContent !== label) {
       syncFaceLabel(label)
@@ -785,11 +818,13 @@ watch(
 
 onMounted(async () => {
   await nextTick()
-  syncFaceLabel(selectedLabel.value)
-  hideOptions()
+  if (!props.plain) {
+    syncFaceLabel(selectedLabel.value)
+    hideOptions()
+    syncPanelWidth()
+    fitChip(selectedLabel.value, false)
+  }
   gsap.set(panelEl.value, { autoAlpha: 0 })
-  syncPanelWidth()
-  fitChip(selectedLabel.value, false)
   setExpanded(false)
   document.addEventListener('keydown', onDocumentKeydown)
   document.addEventListener('pointerdown', onDocumentPointer)
@@ -947,6 +982,14 @@ defineExpose({ open: openMenu, close: closeMenu, toggle })
   outline-offset: 2px;
 }
 
+.msel__value {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .msel__value-roller {
   position: relative;
   flex: 1;
@@ -954,6 +997,22 @@ defineExpose({ open: openMenu, close: closeMenu, toggle })
   overflow: hidden;
   height: 1.3em;
   line-height: 1.3em;
+}
+
+.msel--plain {
+  width: auto;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.msel--plain .msel__option-inner {
+  opacity: 1;
 }
 
 .msel__value-face {

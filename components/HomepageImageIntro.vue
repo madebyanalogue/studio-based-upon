@@ -2,10 +2,18 @@
   <div
     ref="rootEl"
     class="image-intro"
-    :class="{ 'image-intro--parked': parked }"
+    :class="{ 'is-dark': isDark }"
     role="dialog"
     aria-label="Introduction"
   >
+    <div
+      class="image-intro__theme"
+      :class="{ 'is-in': themeIn }"
+      data-cursor="default"
+      @click.stop
+    >
+      <ThemeModeSwitch />
+    </div>
     <div ref="firstEl" class="image-intro__statement">
       <DissolveText
         class="image-intro__dissolve"
@@ -19,11 +27,10 @@
       class="image-intro__statement image-intro__statement--lead"
     >
       <DissolveText
-        ref="secondDissolve"
         class="image-intro__dissolve"
         :interactive="live === 'second'"
         fit="lines"
-        :lines="HOME_PHONE_INTRO_LINES"
+        :lines="SECOND_LINES"
       />
     </div>
     <div ref="logoEl" class="image-intro__logo">
@@ -41,10 +48,10 @@
 
 <script setup lang="ts">
 import gsap from 'gsap'
-import { isHomepagePath, useHomepageIntro } from '~/composables/useHomepagePreloader'
+import { useHomepageIntro } from '~/composables/useHomepagePreloader'
 
-const GROUND =
-  'https://cdn.sanity.io/images/k8gpyc57/production/1e9cc54fa247edcffae1d0808da32d7429c30d14-3000x2055.jpg?auto=format&q=80&w=2400'
+const BACKDROP_DARK = '/intro/intro-backdrop-2.jpg'
+const BACKDROP_LIGHT = '/intro/intro-light.jpg'
 
 const FIRST_LINES = [
   'Two decades of making',
@@ -52,22 +59,20 @@ const FIRST_LINES = [
   'around the world.',
 ]
 
-/** Parked mobile headline — the second intro statement. */
-const HOME_PHONE_INTRO_LINES = [
+const SECOND_LINES = [
   'Everything starts from somewhere.',
   'Explore what it can become.',
 ]
 
 const PHONE_QUERY = '(max-width: 767px)'
-const PARKED_TOP = 'calc(var(--header-height) + 80px)'
 
 const rootEl = ref<HTMLElement | null>(null)
 const firstEl = ref<HTMLElement | null>(null)
 const secondEl = ref<HTMLElement | null>(null)
 const logoEl = ref<HTMLElement | null>(null)
-const secondDissolve = ref<{ repaint?: () => void } | null>(null)
 const live = ref<'logo' | 'first' | 'second' | null>(null)
-const parked = ref(false)
+const themeIn = ref(false)
+const { isDark } = useTheme()
 const { phase, ground } = useHomepageIntro()
 
 let finished = false
@@ -96,47 +101,9 @@ const releaseSite = () => {
   document.dispatchEvent(new CustomEvent('homepage-intro-complete'))
 }
 
-const syncPhoneCopyHeight = () => {
-  const copy = secondEl.value
-  if (!copy) return
-  document.documentElement.style.setProperty(
-    '--home-phone-copy-h',
-    `${Math.ceil(copy.getBoundingClientRect().height)}px`,
-  )
-}
-
-/** Keep the parked line on mobile; chrome can come up over it. */
-const finishPhoneLanding = () => {
-  if (finished) return
-  finished = true
-  timeline?.kill()
-  timeline = null
-  live.value = null
-  parked.value = true
-  const root = rootEl.value
-  if (root) root.style.pointerEvents = 'none'
-  gsap.set(secondEl.value, {
-    opacity: 1,
-    top: PARKED_TOP,
-    xPercent: -50,
-    yPercent: 0,
-  })
-  void nextTick(() => {
-    syncPhoneCopyHeight()
-    secondDissolve.value?.repaint?.()
-  })
-  document.documentElement.classList.add('homepage-intro-type')
-  if (phase.value !== 'done' && phase.value !== 'skipped') phase.value = 'chrome'
-  document.dispatchEvent(new CustomEvent('homepage-intro-complete'))
-}
-
 /** Texts leave. The ground stays under the slider. */
 const handoff = () => {
   if (finished) return
-  if (isPhone()) {
-    finishPhoneLanding()
-    return
-  }
   finished = true
   timeline?.kill()
   timeline = null
@@ -188,31 +155,6 @@ const run = (build: (line: gsap.core.Timeline) => void) =>
     build(line)
   })
 
-const parkLead = () =>
-  new Promise<void>((resolve) => {
-    const lead = secondEl.value
-    if (!lead) {
-      resolve()
-      return
-    }
-    const reduced = reducedMotion()
-    gsap.set(lead, { xPercent: -50, yPercent: reduced ? 0 : -50 })
-    if (reduced) {
-      gsap.set(lead, { top: PARKED_TOP, yPercent: 0 })
-      resolve()
-      return
-    }
-    gsap.to(lead, {
-      top: PARKED_TOP,
-      yPercent: 0,
-      duration: 1.05,
-      ease: 'power2.inOut',
-      overwrite: 'auto',
-      onUpdate: syncPhoneCopyHeight,
-      onComplete: resolve,
-    })
-  })
-
 const play = async () => {
   const logo = logoEl.value
   const first = firstEl.value
@@ -221,16 +163,12 @@ const play = async () => {
 
   // Mount the field stage during the logo; go live 0.5s into the intro.
   ground.value = { active: true, live: false }
-  const imageReady = preload(GROUND)
+  themeIn.value = true
+  const imageReady = Promise.all([preload(BACKDROP_DARK), preload(BACKDROP_LIGHT)])
   if (reducedMotion()) {
     gsap.set([logo, first, second], { opacity: 0 })
     await imageReady
     ground.value = { active: true, live: true }
-    if (isPhone()) {
-      gsap.set(second, { opacity: 1, top: PARKED_TOP, xPercent: -50, yPercent: 0 })
-      finishPhoneLanding()
-      return
-    }
     handoff()
     return
   }
@@ -247,16 +185,9 @@ const play = async () => {
   void imageReady
   if (!ground.value.live) ground.value = { active: true, live: true }
 
+  // Mobile homepage copy lives in the slider, not this overlay.
   if (isPhone()) {
-    live.value = 'second'
-    gsap.set(second, { top: '50%', xPercent: -50, yPercent: -50 })
-    await run((line) => {
-      line.to(second, { opacity: 1, duration: 0.9, ease: 'power2.out' })
-      line.to({}, { duration: 0.4 })
-    })
-    if (finished) return
-    await parkLead()
-    if (!finished) finishPhoneLanding()
+    if (!finished) handoff()
     return
   }
 
@@ -274,34 +205,8 @@ const onKey = (event: KeyboardEvent) => {
   if (event.key !== 'Escape' && event.key !== 'Enter') return
   event.preventDefault()
   if (!ground.value.active) ground.value = { active: true, live: true }
-  if (isPhone()) {
-    timeline?.kill()
-    timeline = null
-    gsap.killTweensOf([logoEl.value, firstEl.value, secondEl.value])
-    if (logoEl.value) gsap.set(logoEl.value, { opacity: 0 })
-    if (firstEl.value) gsap.set(firstEl.value, { opacity: 0 })
-    if (secondEl.value) {
-      gsap.set(secondEl.value, {
-        opacity: 1,
-        top: PARKED_TOP,
-        xPercent: -50,
-        yPercent: 0,
-      })
-    }
-    finishPhoneLanding()
-    return
-  }
   handoff()
 }
-
-const route = useRoute()
-watch(
-  () => route.path,
-  (path) => {
-    if (!parked.value || isHomepagePath(path)) return
-    if (phase.value === 'chrome') phase.value = 'done'
-  },
-)
 
 onMounted(() => {
   window.addEventListener('keydown', onKey)
@@ -313,7 +218,6 @@ onUnmounted(() => {
   window.removeEventListener('keydown', onKey)
   timeline?.kill()
   if (rootEl.value) gsap.killTweensOf(rootEl.value)
-  document.documentElement.style.removeProperty('--home-phone-copy-h')
   if (!finished) {
     finished = true
     releaseSite()
@@ -328,17 +232,29 @@ onUnmounted(() => {
   z-index: 800;
   overflow: hidden;
   background: transparent;
+  color: #111;
   pointer-events: none;
 }
 
-.image-intro--parked {
-  z-index: 4;
-  overflow: visible;
+.image-intro.is-dark {
+  color: #f1ede4;
 }
 
-.image-intro--parked .image-intro__statement--lead {
-  top: calc(var(--header-height) + 80px);
-  transform: translate(-50%, 0);
+.image-intro__theme {
+  position: absolute;
+  left: 50%;
+  top: 30px;
+  z-index: 6;
+  color: inherit;
+  transform: translateX(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.28s ease;
+}
+
+.image-intro__theme.is-in {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .image-intro__statement {
@@ -347,7 +263,7 @@ onUnmounted(() => {
   top: 50%;
   z-index: 2;
   margin: 0;
-  color: #f1ede4;
+  color: inherit;
   opacity: 0;
   transform: translate(-50%, -50%);
 }
@@ -358,8 +274,12 @@ onUnmounted(() => {
   font-weight: 400;
   line-height: 1.15;
   letter-spacing: -0.02em;
-  color: #f1ede4;
+  color: inherit;
   text-align: center;
+  filter: drop-shadow(0 1px 12px rgba(241, 237, 228, 0.85));
+}
+
+.image-intro.is-dark .image-intro__dissolve {
   filter: drop-shadow(0 1px 18px rgba(0, 0, 0, 0.45));
 }
 
@@ -369,7 +289,7 @@ onUnmounted(() => {
   font-weight: 400;
   line-height: 1.15;
   letter-spacing: -0.02em;
-  color: #f1ede4;
+  color: inherit;
 }
 
 .image-intro__logo {
@@ -379,7 +299,7 @@ onUnmounted(() => {
   z-index: 3;
   width: min(220px, 40vw);
   aspect-ratio: 2972.52 / 1142;
-  color: #f1ede4;
+  color: inherit;
   opacity: 0;
   transform: translate(-50%, -50%);
 }
@@ -387,18 +307,10 @@ onUnmounted(() => {
 .image-intro__dissolve--logo {
   width: 100%;
   height: 100%;
-  color: #f1ede4;
-  filter: drop-shadow(0 1px 18px rgba(0, 0, 0, 0.45));
+  color: inherit;
 }
 
 .image-intro__dissolve--logo :deep(.dissolve-text__measure) {
-  color: #f1ede4;
-}
-
-@media (max-width: 767px) {
-  .image-intro__statement--lead .image-intro__dissolve,
-  .image-intro__statement--lead .image-intro__dissolve :deep(.dissolve-text__measure) {
-    font-size: clamp(25px, 4vw, 40px);
-  }
+  color: inherit;
 }
 </style>

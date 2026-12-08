@@ -23,20 +23,7 @@
       'pdp--curate': flipSourceIsCurate(),
     }"
   >
-    <div class="pdp__toolbar">
-      <button type="button" class="pdp__close interface" @click="requestPdpClose">Close</button>
-      <div
-        class="pdp__meta interface pdp__pane-fade"
-        :class="{ 'pdp__pane-fade--out': !paneContentVisible }"
-      >
-        <span>{{ typeLabel }}</span>
-        <template v-if="orderLabel">
-          <span class="pdp__meta-sep" aria-hidden="true">/</span>
-          <span class="pdp__meta-order">{{ orderLabel }}</span>
-        </template>
-      </div>
-    </div>
-    <aside class="pdp__col pdp__col--left" data-cursor="default">
+    <aside ref="asideRef" class="pdp__col pdp__col--left" data-cursor="default">
       <div
         class="pdp__body pdp__pane-fade"
         :class="{ 'pdp__pane-fade--out': !paneContentVisible }"
@@ -52,6 +39,15 @@
             "
             @click="onAddFrame(selectedIndex)"
           />
+          <button
+            type="button"
+            class="pdp__aside-close"
+            aria-label="Close"
+            @click="requestPdpClose"
+          >
+            <span class="pdp__aside-close-label interface">Close</span>
+            <span class="pdp__aside-close-icon" aria-hidden="true" />
+          </button>
           {{ product.title }}
         </h1>
 
@@ -243,6 +239,7 @@
           class="pdp__strip"
           :class="{ 'pdp__strip--single': galleryEntries.length === 1 }"
           data-lenis-prevent
+          @scroll.passive="onStripScroll"
         >
           <div ref="stripTrackRef" class="pdp__strip-track">
             <figure
@@ -355,7 +352,7 @@
 import gsap from 'gsap'
 import { Flip } from 'gsap/Flip'
 import Lenis from 'lenis'
-import { PRODUCT_TYPE_FILTERS, isPrecraftedItem } from '~/composables/demoData'
+import { isPrecraftedItem } from '~/composables/demoData'
 import { IMAGE_WIDTH, imageAssetKey, prefetchImage } from '~/composables/useSanityImage'
 import { productCoverFrame, productGalleryFrames } from '~/composables/productImages'
 import { preloadLoupeBitmaps } from '~/components/Loupe.vue'
@@ -401,6 +398,7 @@ const {
   flipSourceIsArchiveGrid,
   flipSourceIsCart,
   flipSourceIsCurate,
+  flipSourceIsTypology,
   flipSourceIsPrecrafted,
   flipSourceStartsImmediately,
   getFlipImageUrl,
@@ -424,8 +422,6 @@ const {
 } = useEnquiryForm()
 let enquiryFlyTeardown: (() => void) | null = null
 let stopEnquiryFlyWatch: (() => void) | null = null
-const { items: libraryItems } = await useLibraryCatalog()
-
 // Stable key so in-PDP nav never clears `product` (which would unmount the
 // index rail and reset its scroll). Soft-swap assigns the next product in place.
 const pdpDataKey = props.standalone ? 'product-detail-standalone' : 'product-detail-overlay'
@@ -483,15 +479,38 @@ const toggleSpecs = () => {
 }
 
 let narrowPdpQuery: MediaQueryList | null = null
-const onNarrowPdpChange = () => closeSpecsIfNarrow()
+const onNarrowPdpChange = () => {
+  closeSpecsIfNarrow()
+  nextTick(() => {
+    syncMobileAsidePad()
+    initGalleryLenis()
+    scrollGalleryInitial()
+  })
+}
 
 watch(() => props.slug, () => {
   closeSpecsIfNarrow()
+  nextTick(syncMobileAsidePad)
 })
+
+watch(specsShown, () => nextTick(syncMobileAsidePad))
 const heroRef = ref<HTMLImageElement | null>(null)
 const stageRef = ref<HTMLElement | null>(null)
 const stripRef = ref<HTMLElement | null>(null)
 const stripTrackRef = ref<HTMLElement | null>(null)
+const asideRef = ref<HTMLElement | null>(null)
+let asidePadObserver: ResizeObserver | null = null
+
+const syncMobileAsidePad = () => {
+  const aside = asideRef.value
+  const root = aside?.closest('.pdp') as HTMLElement | null
+  if (!aside || !root) return
+  if (!isNarrowPdp()) {
+    root.style.removeProperty('--pdp-mobile-aside-h')
+    return
+  }
+  root.style.setProperty('--pdp-mobile-aside-h', `${aside.offsetHeight}px`)
+}
 const contentReady = ref(false)
 /** Saved-heart on the grid thumb — keep the gallery heart hidden until Flip lands. */
 const activeSourceHeart = () => {
@@ -561,6 +580,8 @@ const setStripImageRef = (index: number, el: Element | null) => {
   }
   if (index === selectedIndex.value && el instanceof HTMLImageElement) {
     heroRef.value = el
+    // Thumb-first opens don't wait on the hero decode — start as soon as the frame exists.
+    if (!flipStarted.value && flipSourceStartsImmediately()) void runFlipOpen()
   }
 }
 
@@ -883,24 +904,42 @@ const cycleImage = (direction: 1 | -1) => {
 const getStripRailPads = (strip: HTMLElement) => {
   const track = stripTrackRef.value
   const style = getComputedStyle(track ?? strip)
+  if (isNarrowPdp()) {
+    return {
+      start: Number.parseFloat(style.paddingLeft) || 0,
+      end: Number.parseFloat(style.paddingRight) || 0,
+    }
+  }
   return {
-    top: Number.parseFloat(style.paddingTop) || 0,
-    bottom: Number.parseFloat(style.paddingBottom) || 0,
+    start: Number.parseFloat(style.paddingTop) || 0,
+    end: Number.parseFloat(style.paddingBottom) || 0,
   }
 }
 
 /**
- * Scroll position that rests this frame in the vertical centre of the clear
- * span. Frames taller than that span pin to the top so they stay padded.
+ * Scroll position that rests this frame in the centre of the clear span.
+ * Frames larger than that span pin to the start so they stay padded.
  */
 const restingScrollForItem = (item: HTMLElement, strip: HTMLElement) => {
-  const { top: padT, bottom: padB } = getStripRailPads(strip)
-  const visible = Math.max(0, strip.clientHeight - padT - padB)
-  const ideal = item.offsetTop + item.offsetHeight / 2 - padT - visible / 2
-  const maxTopClear = Math.max(0, item.offsetTop - padT)
+  const { start: padStart, end: padEnd } = getStripRailPads(strip)
+  if (isNarrowPdp()) {
+    const visible = Math.max(0, strip.clientWidth - padStart - padEnd)
+    const ideal = item.offsetLeft + item.offsetWidth / 2 - padStart - visible / 2
+    const maxStartClear = Math.max(0, item.offsetLeft - padStart)
+    const minEndClear = Math.max(
+      0,
+      item.offsetLeft + item.offsetWidth - padStart - visible,
+    )
+    return minEndClear > maxStartClear
+      ? maxStartClear
+      : Math.min(Math.max(ideal, minEndClear), maxStartClear)
+  }
+  const visible = Math.max(0, strip.clientHeight - padStart - padEnd)
+  const ideal = item.offsetTop + item.offsetHeight / 2 - padStart - visible / 2
+  const maxTopClear = Math.max(0, item.offsetTop - padStart)
   const minBottomClear = Math.max(
     0,
-    item.offsetTop + item.offsetHeight - padT - visible,
+    item.offsetTop + item.offsetHeight - padStart - visible,
   )
   return minBottomClear > maxTopClear
     ? maxTopClear
@@ -1088,19 +1127,28 @@ const onStripScroll = () => {
 let galleryLenis: Lenis | null = null
 let galleryLenisRaf = 0
 
-const getStripScroll = () =>
-  galleryLenis?.animatedScroll ?? stripRef.value?.scrollTop ?? 0
+const getStripScroll = () => {
+  if (isNarrowPdp()) return stripRef.value?.scrollLeft ?? 0
+  return galleryLenis?.animatedScroll ?? stripRef.value?.scrollTop ?? 0
+}
 
 const setStripScroll = (
-  top: number,
+  pos: number,
   { immediate = true }: { immediate?: boolean } = {},
 ) => {
+  if (isNarrowPdp()) {
+    stripRef.value?.scrollTo({
+      left: pos,
+      behavior: immediate ? 'auto' : 'smooth',
+    })
+    return
+  }
   if (galleryLenis) {
-    galleryLenis.scrollTo(top, immediate ? { immediate: true } : { lerp: 0.12 })
+    galleryLenis.scrollTo(pos, immediate ? { immediate: true } : { lerp: 0.12 })
     return
   }
   stripRef.value?.scrollTo({
-    top,
+    top: pos,
     behavior: immediate ? 'auto' : 'smooth',
   })
 }
@@ -1121,8 +1169,7 @@ const tickGalleryLenis = (time: number) => {
 
 const initGalleryLenis = () => {
   if (!import.meta.client) return
-  // The phone gallery is in normal flow and the page scrolls it. Lenis on the
-  // strip swallows the touch and leaves nothing to scroll.
+  // Phone gallery is a native horizontal strip. Lenis would swallow the swipe.
   if (isNarrowPdp()) {
     destroyGalleryLenis()
     return
@@ -1237,18 +1284,22 @@ let frozenFrameViewportTop: number | null = null
 let frozenFrameEl: HTMLElement | null = null
 let freezePinRaf = 0
 
-const applyStripScroll = (top: number) => {
+const applyStripScroll = (pos: number) => {
   const strip = stripRef.value
-  if (strip) strip.scrollTop = top
+  if (isNarrowPdp()) {
+    if (strip) strip.scrollLeft = pos
+    return
+  }
+  if (strip) strip.scrollTop = pos
   const lenis = galleryLenis
   if (!lenis) return
-  lenis.animatedScroll = top
-  lenis.targetScroll = top
+  lenis.animatedScroll = pos
+  lenis.targetScroll = pos
   // Avoid lenis.stop()/start() — stop() resets from actualScroll and can snap to 0.
   if (!lenis.isStopped) {
-    lenis.scrollTo(top, { immediate: true, force: true })
+    lenis.scrollTo(pos, { immediate: true, force: true })
   } else if (strip) {
-    strip.scrollTop = top
+    strip.scrollTop = pos
   }
 }
 
@@ -1256,18 +1307,22 @@ const applyStripScroll = (top: number) => {
 const pinFrozenGalleryScroll = () => {
   if (frozenGalleryScroll == null) return
   const frame = frozenFrameEl
-  const targetTop = frozenFrameViewportTop
+  const targetStart = frozenFrameViewportTop
   const strip = stripRef.value
-  if (frame && targetTop != null && strip) {
-    const delta = frame.getBoundingClientRect().top - targetTop
+  const axisStart = (el: HTMLElement) =>
+    isNarrowPdp() ? el.getBoundingClientRect().left : el.getBoundingClientRect().top
+  const nativeScroll = () =>
+    isNarrowPdp() ? strip?.scrollLeft ?? 0 : strip?.scrollTop ?? 0
+  if (frame && targetStart != null && strip) {
+    const delta = axisStart(frame) - targetStart
     if (Math.abs(delta) > 0.5) {
-      const next = Math.max(0, strip.scrollTop + delta)
+      const next = Math.max(0, nativeScroll() + delta)
       frozenGalleryScroll = next
       applyStripScroll(next)
     }
     return
   }
-  if (strip && Math.abs(strip.scrollTop - frozenGalleryScroll) > 0.5) {
+  if (strip && Math.abs(nativeScroll() - frozenGalleryScroll) > 0.5) {
     applyStripScroll(frozenGalleryScroll)
   }
 }
@@ -1294,6 +1349,15 @@ const startFreezePinLoop = () => {
 /** Commit the on-screen offset. Wheel is blocked via Lenis `prevent` while zoomed. */
 const freezeGalleryScroll = (frame?: HTMLElement | null) => {
   const strip = stripRef.value
+  if (isNarrowPdp()) {
+    const left = strip?.scrollLeft ?? 0
+    frozenGalleryScroll = left
+    frozenFrameEl = frame ?? null
+    frozenFrameViewportTop = frame?.getBoundingClientRect().left ?? null
+    applyStripScroll(left)
+    startFreezePinLoop()
+    return
+  }
   const native = strip?.scrollTop ?? 0
   const lenisTop = galleryLenis?.animatedScroll
   // Prefer native when it looks real; otherwise Lenis (can be ahead mid-lerp).
@@ -1642,12 +1706,23 @@ onMounted(() => {
   narrowPdpQuery = window.matchMedia(PDP_NARROW_QUERY)
   narrowPdpQuery.addEventListener('change', onNarrowPdpChange)
   nextTick(() => {
+    syncMobileAsidePad()
+    if (asideRef.value && typeof ResizeObserver !== 'undefined') {
+      asidePadObserver = new ResizeObserver(() => syncMobileAsidePad())
+      asidePadObserver.observe(asideRef.value)
+    }
     initGalleryLenis()
     scrollGalleryInitial()
     const fromFinish = flipSourceIsPrecrafted()
+    const startImmediate = flipSourceStartsImmediately()
     if (fromFinish) setBackdropReady(true)
-    if (heroRef.value?.complete || (fromFinish && heroRef.value)) void runFlipOpen()
-    else if (!activeEntry.value) revealWithoutFlip()
+    // Cart / archive / finish: fly the on-screen thumb now; hero sharpens mid-flight.
+    if (
+      (heroRef.value && (heroRef.value.complete || startImmediate || fromFinish)) ||
+      (fromFinish && heroRef.value)
+    ) {
+      void runFlipOpen()
+    } else if (!activeEntry.value) revealWithoutFlip()
   })
   window.addEventListener('keydown', onGalleryKeydown)
   window.addEventListener('wheel', onPinchWheel, { passive: false, capture: true })
@@ -1665,6 +1740,8 @@ onUnmounted(() => {
   clearZoomFlyer()
   releaseFadedHeart()
   destroyGalleryLenis()
+  asidePadObserver?.disconnect()
+  asidePadObserver = null
   narrowPdpQuery?.removeEventListener('change', onNarrowPdpChange)
   window.removeEventListener('keydown', onGalleryKeydown)
   window.removeEventListener('wheel', onPinchWheel, { capture: true })
@@ -1680,32 +1757,6 @@ const materials = computed(() =>
     .filter(Boolean)
     .map((m) => m.charAt(0).toUpperCase() + m.slice(1)),
 )
-
-const libraryItem = computed(() =>
-  libraryItems.value.find((item) => item._id === product.value?._id),
-)
-
-const typeLabel = computed(() => {
-  const key =
-    libraryItem.value?.category ||
-    libraryItem.value?.type ||
-    product.value?.category ||
-    product.value?.series ||
-    ''
-  if (key === 'precrafted') return '(Pre)Crafted'
-  const match = PRODUCT_TYPE_FILTERS.find((t) => t.value === key)
-  return match?.label || key || 'Item'
-})
-
-/** 1-based index in the Materials & Forms catalog, matching ProductCard. */
-const orderLabel = computed(() => {
-  if (!product.value) return ''
-  const list = libraryItems.value
-  const index = list.findIndex((item) => item._id === product.value!._id)
-  if (index < 0) return ''
-  const digits = Math.max(2, String(list.length).length)
-  return String(index + 1).padStart(digits, '0')
-})
 
 /** Shared with ProductIndexRail — drives gallery left padding. */
 const indexRailVisible = useCookie<boolean>('sba-pdp-index-rail', {
@@ -1874,8 +1925,7 @@ const downloadSpec = () => {
 /** Hero frame radius, so the flyer eases into the same corners the PDP shows. */
 const pdpFrameRadius = (el: HTMLElement | null | undefined) => {
   const frame = el?.closest<HTMLElement>('.pdp__hero-frame')
-  const radius = frame ? getComputedStyle(frame).borderRadius : ''
-  return radius && radius !== '0px' ? radius : '10px'
+  return frame ? getComputedStyle(frame).borderRadius : '0px'
 }
 
 /** Visible thumbnail radius, in px. The image is often square; the clip sits on a parent. */
@@ -1893,7 +1943,7 @@ const sourceRadiusPx = (el: HTMLElement | null) => {
 const frameRadiusPx = (el: HTMLElement | null | undefined) => {
   const raw = pdpFrameRadius(el)
   const value = Number.parseFloat(raw)
-  return Number.isFinite(value) ? value : 10
+  return Number.isFinite(value) ? value : 0
 }
 
 const tweenCornerRadius = (
@@ -1990,6 +2040,47 @@ const waitForImage = (img: HTMLImageElement) => {
   })
 }
 
+const galleryImageAt = (index: number) =>
+  stripRef.value?.querySelector<HTMLImageElement>(
+    `[data-strip-index="${index}"] .pdp__hero-image`,
+  ) ?? null
+
+/** Bind heroRef to the gallery frame the user is actually looking at. */
+const bindHeroToIndex = (index: number) => {
+  const media = galleryImageAt(index)
+  if (media) heroRef.value = media
+}
+
+/**
+ * Closest gallery frame to the viewport centre — used on close so the
+ * return Flip follows the last scrolled image, not a stale heroRef.
+ */
+const galleryIndexFromViewport = () => {
+  const strip = stripRef.value
+  if (!strip || !galleryEntries.value.length) return selectedIndex.value
+  const items = [...strip.querySelectorAll<HTMLElement>('[data-strip-index]')]
+  if (!items.length) return selectedIndex.value
+  const midX = window.innerWidth / 2
+  const midY = window.innerHeight / 2
+  const narrow = isNarrowPdp()
+  let best = selectedIndex.value
+  let bestDist = Infinity
+  for (const el of items) {
+    const index = Number(el.dataset.stripIndex)
+    if (!Number.isFinite(index)) continue
+    const rect = el.getBoundingClientRect()
+    if (rect.width < 2 || rect.height < 2) continue
+    const dist = narrow
+      ? Math.abs(rect.left + rect.width / 2 - midX)
+      : Math.abs(rect.top + rect.height / 2 - midY)
+    if (dist < bestDist) {
+      bestDist = dist
+      best = index
+    }
+  }
+  return best
+}
+
 /** Finish opens must not sit invisible if the hero download stalls. */
 const waitForImageLimited = (img: HTMLImageElement, ms = 1200) =>
   Promise.race([
@@ -2024,48 +2115,75 @@ const runFlipOpen = async () => {
   source.style.opacity = '1'
   source.style.filter = 'grayscale(0)'
 
+  const fromArchive = flipSourceIsArchiveGrid()
+  const fromCart = flipSourceIsCart()
   const fromPrecrafted = flipSourceIsPrecrafted()
-  // Finish thumbs are already on screen. Don't hold the open on the hero file.
-  if (!fromPrecrafted) await waitForImage(hero)
+  /** Fly the on-screen bitmap; sharpen under the flyer after landing. */
+  const flyThumbFirst = fromArchive || fromCart
+  const entry = galleryEntries.value[selectedIndex.value]
+  // Seed the PDP frame from the decoded thumb so Flip has a real
+  // destination without waiting on the hero file.
+  if (
+    flyThumbFirst &&
+    entry &&
+    source instanceof HTMLImageElement &&
+    source.naturalWidth > 0 &&
+    source.naturalHeight > 0
+  ) {
+    galleryAspects[entry.id] = source.naturalWidth / source.naturalHeight
+  }
+
+  // Finish / typology still wait on the hero. Archive + cart fly the thumb.
+  if (!fromPrecrafted && !flyThumbFirst) await waitForImage(hero)
   if (flipOpenWasAborted(gen)) return
-  await nextTick()
-  if (flipOpenWasAborted(gen)) return
-  // Let flex layout resolve real image boxes before Flip measures
-  await new Promise<void>((resolve) => {
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-  })
-  scrollGalleryInitial()
-  await nextTick()
+
+  if (!flyThumbFirst) {
+    await nextTick()
+    if (flipOpenWasAborted(gen)) return
+    // Let flex layout resolve real image boxes before Flip measures
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    })
+    scrollGalleryInitial()
+    await nextTick()
+  } else {
+    // Seeded AR is enough for a real destination — don't burn frames settling.
+    scrollGalleryInitial()
+  }
   // Re-bind in case the strip shifted the active image node
-  const stripHero = stripRef.value?.querySelector<HTMLImageElement>(
-    `[data-strip-index="${selectedIndex.value}"] .pdp__hero-image`,
-  )
-  if (stripHero) heroRef.value = stripHero
+  bindHeroToIndex(selectedIndex.value)
   const flipHero = heroRef.value || hero
 
   // Hide hero first so we don't flash the final size before Flip
   gsap.set(flipHero, { visibility: 'hidden' })
-  await nextTick()
-  void flipHero.offsetWidth
+  if (!flyThumbFirst) {
+    await nextTick()
+    void flipHero.offsetWidth
+  } else {
+    void flipHero.offsetWidth
+  }
 
-  // Prefer the gallery file when it is the same asset, so the flyer is the
-  // photograph the strip is about to reveal — not a smaller reel crop of it.
   const requestedFlip = getFlipImageUrl()
   const heroSrc = flipHero.currentSrc || flipHero.src
-  const sameAsset =
-    !!requestedFlip && !!heroSrc && imageAssetKey(requestedFlip) === imageAssetKey(heroSrc)
-  const flipSrc =
-    (sameAsset ? heroSrc : requestedFlip) ||
-    heroSrc ||
+  const thumbSrc =
     (source as HTMLImageElement).currentSrc ||
     (source as HTMLImageElement).src
+  const sameAsset =
+    !!requestedFlip && !!heroSrc && imageAssetKey(requestedFlip) === imageAssetKey(heroSrc)
+  // Port the on-screen thumb; full hero decodes under the flyer mid-flight.
+  const flipSrc = flyThumbFirst
+    ? thumbSrc || requestedFlip || heroSrc
+    : (sameAsset ? heroSrc : requestedFlip) ||
+      heroSrc ||
+      thumbSrc
 
-  // Decode flyer before hiding the source — keeps the grid thumb visible at full opacity
   const flyer = document.createElement('img')
   flyer.src = flipSrc
   flyer.alt = ''
+  flyer.decoding = 'async'
   flyer.setAttribute('aria-hidden', 'true')
   flyer.setAttribute('data-pdp-open-flyer', '')
+  // Cached cart/archive thumbs resolve immediately; never fly an empty bitmap.
   if (!flyer.complete) await waitForImage(flyer)
   if (flipOpenWasAborted(gen)) {
     discardOpenFlyer(flyer)
@@ -2083,6 +2201,12 @@ const runFlipOpen = async () => {
   }
 
   const sourceFit = getComputedStyle(source).objectFit || 'cover'
+  // Cart thumbs are `contain` in a box already sized to the bitmap, so cover
+  // matches at takeoff and avoids a contain→cover snap when the hero lands.
+  const flyerFit =
+    flyThumbFirst || sourceFit === 'contain'
+      ? 'cover'
+      : sourceFit
   const fromRadius = sourceRadiusPx(source)
   const toRadius = frameRadiusPx(flipHero)
   Object.assign(flyer.style, {
@@ -2094,7 +2218,7 @@ const runFlipOpen = async () => {
     margin: '0',
     // Keep cover through the flight so the square crop opens into the
     // natural frame instead of stretching via Flip scaleX/scaleY.
-    objectFit: sourceFit,
+    objectFit: flyerFit,
     zIndex: String(PRODUCT_OVERLAY_FLYER_Z),
     pointerEvents: 'none',
     overflow: 'hidden',
@@ -2107,34 +2231,18 @@ const runFlipOpen = async () => {
   hideFlipSource(source)
 
   // Cream fades behind the flyer. The flight starts on this frame.
-  const fromArchive = flipSourceIsArchiveGrid()
-  const fromCart = flipSourceIsCart()
   setBackdropReady(true)
-  await nextTick()
-  if (flipOpenWasAborted(gen)) {
-    discardOpenFlyer(flyer)
-    return
+  if (!flyThumbFirst) {
+    await nextTick()
+    if (flipOpenWasAborted(gen)) {
+      discardOpenFlyer(flyer)
+      return
+    }
   }
   if (fromPrecrafted && !(flipHero.complete && flipHero.naturalWidth > 0)) {
     // Page stays up while the nav leaves. Give the hero a short head start.
     await waitForImageLimited(flipHero)
     scrollGalleryInitial()
-  } else if (fromArchive || fromCart) {
-    // Start as soon as the hero frame has its real size — no cream hold.
-    let stable = 0
-    for (let i = 0; i < 24; i++) {
-      if (flipOpenWasAborted(gen)) {
-        discardOpenFlyer(flyer)
-        return
-      }
-      await new Promise<void>((resolve) => {
-        requestAnimationFrame(() => resolve())
-      })
-      const w = flipHero.getBoundingClientRect().width
-      if (w > from.width + 40) stable += 1
-      else stable = 0
-      if (stable >= 2) break
-    }
   }
   if (flipOpenWasAborted(gen)) {
     discardOpenFlyer(flyer)
@@ -2156,12 +2264,10 @@ const runFlipOpen = async () => {
 
   if (fromArchive) signalArchiveMotion('open')
 
-  const openDuration = fromArchive ? ARCHIVE_PDP_OPEN_S : PRODUCT_OVERLAY_FLIP_OPEN_S
-  const openEase = fromArchive
-    ? ARCHIVE_PDP_OPEN_EASE
-    : flipSourceIsCart()
-      ? 'power3.inOut'
-      : 'power2.inOut'
+  const fromTypology = flipSourceIsTypology()
+  const archiveFlip = fromArchive || fromTypology || fromPrecrafted || fromCart
+  const openDuration = archiveFlip ? ARCHIVE_PDP_OPEN_S : PRODUCT_OVERLAY_FLIP_OPEN_S
+  const openEase = archiveFlip ? ARCHIVE_PDP_OPEN_EASE : 'power2.inOut'
 
   // Animate width/height (not scale) so the bitmap isn’t stretched — the
   // cover crop simply reveals more of the image as the box finds its ratio.
@@ -2181,9 +2287,12 @@ const runFlipOpen = async () => {
           discardOpenFlyer(flyer)
           return
         }
-        // Reveal strip + hero under the flyer before removing it — avoids a
-        // blank frame and prevents the gallery from flashing ahead of Flip.
-        gsap.set(flipHero, { visibility: 'visible' })
+        const entry = galleryEntries.value[selectedIndex.value]
+        if (entry) galleryReady[entry.id] = true
+        // Snap the landing frame opaque under the flyer — the 0.35s image
+        // fade would flash cream if the flyer dropped mid-transition.
+        gsap.set(flipHero, { visibility: 'visible', opacity: 1 })
+        flipHero.style.transition = 'none'
         requestAnimationFrame(() => {
           heartHold.value = false
         })
@@ -2198,14 +2307,21 @@ const runFlipOpen = async () => {
               return
             }
             discardOpenFlyer(flyer)
+            gsap.set(flipHero, { clearProps: 'visibility,opacity' })
+            flipHero.style.removeProperty('transition')
             cuePdpCloseCursor()
           })
         })
       }
-      if (!fromPrecrafted || (flipHero.complete && flipHero.naturalWidth > 0)) reveal()
+      if (flipHero.complete && flipHero.naturalWidth > 0) reveal()
       else {
-        flipHero.addEventListener('load', reveal, { once: true })
-        flipHero.addEventListener('error', reveal, { once: true })
+        const timer = window.setTimeout(reveal, 1200)
+        const done = () => {
+          window.clearTimeout(timer)
+          reveal()
+        }
+        flipHero.addEventListener('load', done, { once: true })
+        flipHero.addEventListener('error', done, { once: true })
       }
     },
   })
@@ -2220,6 +2336,9 @@ const runFlipClose = async () => {
   heartOut.value = true
 
   const source = getFlipSource()
+  const closingIndex = galleryIndexFromViewport()
+  if (closingIndex !== selectedIndex.value) selectedIndex.value = closingIndex
+  bindHeroToIndex(selectedIndex.value)
   const hero = heroRef.value
 
   if (!source || !hero || !document.contains(source) || !product.value) {
@@ -2256,8 +2375,9 @@ const runFlipClose = async () => {
     await nextTick()
   }
 
-  // Prep return thumb while chrome is exiting (under the solid backdrop)
-  setReturnImage(closingProductId, selectedIndex.value, hero.currentSrc || hero.src)
+  // Prep return thumb while chrome is exiting (under the solid backdrop).
+  // Index wins on the card so a stale hero URL cannot snap back to frame 0.
+  setReturnImage(closingProductId, closingIndex, hero.currentSrc || hero.src)
   await nextTick()
   await nextTick()
   if (source instanceof HTMLImageElement) {
@@ -2408,15 +2528,16 @@ const runFlipClose = async () => {
   })
 
   const archiveClose = flipSourceIsArchiveGrid()
+  const typologyClose = flipSourceIsTypology()
+  const precraftedClose = flipSourceIsPrecrafted()
   const immediateClose = flipSourceStartsImmediately()
   if (archiveClose) signalArchiveMotion('close')
 
-  const closeDuration = archiveClose ? ARCHIVE_PDP_CLOSE_S : PRODUCT_OVERLAY_FLIP_CLOSE_S
-  const closeEase = archiveClose
-    ? ARCHIVE_PDP_CLOSE_EASE
-    : flipSourceIsCart()
-      ? 'power3.out'
-      : 'power2.out'
+  const cartClose = flipSourceIsCart()
+  const archiveFlipClose =
+    archiveClose || typologyClose || precraftedClose || cartClose
+  const closeDuration = archiveFlipClose ? ARCHIVE_PDP_CLOSE_S : PRODUCT_OVERLAY_FLIP_CLOSE_S
+  const closeEase = archiveFlipClose ? ARCHIVE_PDP_CLOSE_EASE : 'power2.out'
 
   // Width/height (not scale) so cover crops match the thumb instead of
   // stretching then snapping when the flyer is removed.
@@ -2803,7 +2924,7 @@ watch(
     100%,
     calc((100vh - (var(--pdp-gallery-gap) * 2)) * var(--pdp-ar, 1))
   );
-  max-height: calc(100vh - (var(--pdp-gallery-gap) * 2));
+  max-height: calc(100vh - (var(--pdp-gallery-gap) * 3));
   aspect-ratio: var(--pdp-ar, 1);
   height: auto;
   flex: 0 0 auto;
@@ -2892,6 +3013,13 @@ watch(
   will-change: transform;
   opacity: 0;
   transition: opacity 0.35s ease;
+}
+
+/* Landing frame must already be opaque when the flyer is removed. */
+.pdp:not(.pdp--gallery) .pdp__hero-image,
+.pdp--gallery .pdp__strip-item--active .pdp__hero-image {
+  opacity: 1;
+  transition: none;
 }
 
 .pdp__strip-item .pdp__hero-image--ready {
@@ -3031,50 +3159,6 @@ watch(
   color: var(--muted);
 }
 
-.pdp__toolbar {
-  position: sticky;
-  top: 0;
-  z-index: 5;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  height: var(--toolbar-height);
-  padding: 0 var(--gutter);
-  box-sizing: border-box;
-  background: transparent;
-  border-bottom: 1px solid var(--grid-line);
-  transition:
-    background var(--theme-ms) var(--theme-ease),
-    border-color var(--theme-ms) var(--theme-ease);
-    display:none;
-}
-
-.pdp__close {
-  justify-self: start;
-  font-size: var(--text-sm);
-  text-decoration: underline;
-  text-underline-offset: 4px;
-  color: var(--charcoal);
-}
-
-.pdp__meta {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 0.35rem;
-  font-size: var(--text-sm);
-  color: var(--charcoal);
-}
-
-.pdp__meta-sep {
-  flex-shrink: 0;
-  color: var(--muted);
-}
-
-.pdp__meta-order {
-  color: var(--muted);
-}
-
 .pdp__body {
   width: 100%;
   padding: 0;
@@ -3122,6 +3206,10 @@ watch(
 .pdp__title-add :deep(.add-btn__icon) {
   margin-right: -8px;
   background: transparent;
+}
+
+.pdp__aside-close {
+  display: none;
 }
 
 .pdp__specs {
@@ -3513,9 +3601,10 @@ watch(
     flex-direction: column;
     height: 100dvh;
     min-height: 0;
-    overflow: auto;
-    padding-bottom: 0;
-    -webkit-overflow-scrolling: touch;
+    overflow: hidden;
+    box-sizing: border-box;
+    padding-bottom: var(--pdp-mobile-aside-h, 12rem);
+    --pdp-mobile-aside-h: 12rem;
   }
 
   .pdp__col {
@@ -3528,63 +3617,51 @@ watch(
     border: none;
   }
 
-  .pdp__toolbar {
-    display: flex;
-    position: sticky;
-    top: 0;
-    z-index: 20;
-    flex: 0 0 auto;
-    height: var(--toolbar-height);
-    min-height: var(--toolbar-height);
-    background: var(--background-color);
-  }
-
-  /* Aside, body, and actions drop their boxes so Enquire can stick to the page. */
-  .pdp__col--left,
-  .pdp__body,
-  .pdp__actions {
-    display: contents;
-  }
-
   .pdp__col--center {
     order: 1;
     position: relative;
     grid-column: auto;
     grid-row: auto;
-    flex: 0 0 auto;
+    flex: 1 1 auto;
     align-self: stretch;
     height: auto;
-    min-height: auto;
+    min-height: 0;
     max-height: none;
-    overflow: visible;
+    overflow: hidden;
     z-index: auto;
   }
 
   .pdp__stage {
     position: relative;
-    flex: none;
+    flex: 1 1 auto;
+    min-height: 0;
     height: auto;
-    min-height: auto;
     max-height: none;
     padding: 0;
-    overflow: visible;
+    overflow: hidden;
   }
 
   .pdp__strip {
     position: relative;
-    flex: none;
+    flex: 1 1 auto;
     align-items: stretch;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
     height: auto;
-    min-height: auto;
     max-height: none;
-    overflow: visible;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x;
     transition: none;
   }
 
   .pdp__inquire {
-    position: sticky;
-    top: var(--toolbar-height);
-    z-index: 25;
+    position: relative;
+    top: auto;
+    z-index: auto;
     flex: 0 0 auto;
   }
 
@@ -3593,27 +3670,39 @@ watch(
   .pdp--related-hidden .pdp__strip-track,
   .pdp__strip--single .pdp__strip-track {
     position: relative;
+    flex-direction: row;
+    flex-wrap: nowrap;
     align-items: stretch;
     gap: 0;
-    height: auto;
-    min-height: 0;
+    height: 100%;
+    min-height: 100%;
+    width: max-content;
     padding: 0;
   }
 
   .pdp__strip-item,
   .pdp__strip--single .pdp__strip-item {
-    width: 100%;
-    height: auto;
+    flex: 0 0 auto;
+    width: auto;
+    max-width: none;
+    height: 100%;
     max-height: none;
   }
 
   .pdp__strip-item .pdp__hero-frame,
   .pdp__strip--single .pdp__strip-item .pdp__hero-frame {
-    width: 100%;
-    max-width: 100%;
-    height: auto;
-    max-height: none;
+    width: auto;
+    max-width: none;
+    height: 100%;
+    max-height: 100%;
+    aspect-ratio: var(--pdp-ar, 1);
     border-radius: 0;
+  }
+
+  .pdp__strip-item .pdp__hero-image {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
   }
 
   .pdp__rail-btn--loupe,
@@ -3623,25 +3712,64 @@ watch(
   }
 
   .pdp__col--left {
-    position: relative;
+    position: fixed;
     top: auto;
-    left: auto;
-    right: auto;
-    bottom: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    order: 2;
+    display: flex;
     flex: 0 0 auto;
     width: 100%;
     height: auto;
     min-height: auto;
-    max-height: none;
-    overflow: visible;
+    max-height: min(48dvh, 100%);
+    overflow-x: hidden;
+    overflow-y: auto;
     border-radius: 0;
     corner-shape: initial;
     border: none;
-    background: transparent;
+    border-top: 1px solid var(--grid-line);
+    background: var(--cream);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
-    z-index: auto;
+    z-index: 40;
     transform: none;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .pdp__title {
+    font-size: 15px;
+  }
+
+  .pdp__title-add {
+    display: none;
+  }
+
+  .pdp__aside-close {
+    float: right;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0 0 0 0.35em;
+    padding: 0.4rem 0.65rem;
+    border: 0;
+    border-radius: var(--ui-border-radius);
+    background: #e6e6e6;
+    color: #111;
+    vertical-align: middle;
+    cursor: pointer;
+  }
+
+  .pdp__aside-close-icon {
+    display: none;
+  }
+
+  .pdp__aside-close-label {
+    display: block;
+    font-size: var(--text-sm);
+    line-height: 1.2;
+    color: inherit;
   }
 
   .pdp__col--right {

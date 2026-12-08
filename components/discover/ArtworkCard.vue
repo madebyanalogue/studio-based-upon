@@ -20,7 +20,8 @@
           class="discover-card__image discover-card__image--primary"
           :src="activeImage"
           :alt="artwork.title"
-          loading="lazy"
+          :loading="priority ? 'eager' : 'lazy'"
+          :fetchpriority="priority ? 'high' : 'auto'"
           decoding="async"
           draggable="false"
         />
@@ -96,10 +97,19 @@ const props = withDefaults(
     cursorLabel?: string
     /** Circle only. No plus, and no image-cycle arrows. */
     circleCursor?: boolean
+    /** Eager-load the first frames in a visible row. */
+    priority?: boolean
     /** Collection order for the PDP Next control. */
     sequence?: PdpNextItem[]
   }>(),
-  { trigger: false, controls: true, hitLabel: '', cursorLabel: '', circleCursor: false },
+  {
+    trigger: false,
+    controls: true,
+    hitLabel: '',
+    cursorLabel: '',
+    circleCursor: false,
+    priority: false,
+  },
 )
 
 const emit = defineEmits<{

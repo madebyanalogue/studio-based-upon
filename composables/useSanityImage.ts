@@ -3,17 +3,22 @@ const DATASET = 'production'
 
 /** Display tiers for the grid → Flip → PDP → zoom path. */
 export const IMAGE_WIDTH = {
+  /** Tiny first paint on slow links — always included as img src fallback */
+  preview: 360,
   /** Materials grid / discovery cards (retina + wide justified thumbs) */
-  thumb: 1600,
+  thumb: 1200,
   /** PDP gallery + Flip flyer destination */
-  hero: 3000,
+  hero: 2000,
   /** Expanded / zoom inspect */
-  zoom: 3000,
+  zoom: 2000,
   /** Infinite split slider panels (half-viewport, cover) */
-  splitSlider: 3000,
+  splitSlider: 2000,
   /** PDP gallery strip */
   strip: 160,
 } as const
+
+/** Soft preview quality — smaller bytes for the empty-grid fallback. */
+export const IMAGE_PREVIEW_QUALITY = 45
 
 export type ImageTier = keyof typeof IMAGE_WIDTH
 
@@ -56,6 +61,15 @@ export const imageAssetKey = (url: string) => {
   } catch {
     return url
   }
+}
+
+/** Preview + thumb srcset for archive / discovery cards. */
+export const thumbSrcSet = (url: string) => {
+  if (!url) return ''
+  const preview = withImageWidth(url, IMAGE_WIDTH.preview, IMAGE_PREVIEW_QUALITY)
+  const thumb = withImageWidth(url, IMAGE_WIDTH.thumb)
+  if (!preview || !thumb) return ''
+  return `${preview} ${IMAGE_WIDTH.preview}w, ${thumb} ${IMAGE_WIDTH.thumb}w`
 }
 
 /** Warm the browser cache for a Flip / zoom handoff. */

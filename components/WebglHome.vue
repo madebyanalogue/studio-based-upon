@@ -1,5 +1,11 @@
 <template>
-  <div class="webgl-home" :class="{ 'webgl-home--backdrop': backdrop }">
+  <div
+    class="webgl-home"
+    :class="{
+      'webgl-home--backdrop': backdrop,
+      'is-in': backdrop && active && stageLive,
+    }"
+  >
     <div ref="hostEl" class="webgl-home__stage" />
     <template v-if="!backdrop">
       <aside class="webgl-home__debug">
@@ -27,12 +33,16 @@ const plasterOn = ref(true)
 const wakeOn = ref(true)
 const backdropOn = ref(true)
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   /** Homepage layer: scene only, under the intro and then the slider. */
   backdrop?: boolean
+  /** Fade the homepage field in once the intro ground is live. */
+  active?: boolean
 }>(), {
   backdrop: false,
+  active: true,
 })
+const stageLive = ref(false)
 let stopScene: (() => void) | null = null
 let cancelled = false
 
@@ -168,6 +178,7 @@ onMounted(async () => {
 
   status.value = ''
   host.classList.add('is-live')
+  stageLive.value = true
 
   const ground = new THREE.Color()
   const groundTarget = new THREE.Color()
@@ -319,7 +330,13 @@ onMounted(async () => {
   inset: 0;
   z-index: 0;
   overflow: hidden;
+  opacity: 0;
   pointer-events: none;
+  transition: opacity 1.4s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.webgl-home--backdrop.is-in {
+  opacity: 1;
 }
 
 .webgl-home--backdrop .webgl-home__stage {

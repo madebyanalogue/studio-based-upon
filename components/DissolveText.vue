@@ -581,6 +581,11 @@ watch(
   },
 )
 
+const { isDark } = useTheme()
+watch(isDark, () => {
+  if (!touched && !cleared) paintGlyphs()
+})
+
 defineExpose({ wash, lift, scatter, repaint, reset })
 
 let resizeObserver: ResizeObserver | null = null

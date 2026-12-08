@@ -7,6 +7,7 @@ const __dirname = dirname(__filename)
 export default defineNuxtConfig({
   devtools: { enabled: false },
   devServer: {
+    host: '0.0.0.0',
     port: 3002,
   },
   routeRules: {
@@ -100,6 +101,10 @@ export default defineNuxtConfig({
     transpile: ['@nuxtjs/sanity', '@mkkellogg/gaussian-splats-3d'],
   },
   vite: {
+    server: {
+      host: true,
+      allowedHosts: true,
+    },
     optimizeDeps: {
       include: ['three', '@mkkellogg/gaussian-splats-3d', 'gsap/CustomEase', 'gsap/SplitText'],
       exclude: [

@@ -28,26 +28,53 @@
     <div ref="rightEl" class="split-slider__column split-slider__column--right" />
 
     <div v-if="phoneLayout" class="split-slider__phone">
-      <div v-if="!introHoldsCopy" class="split-slider__phone-copy">
+      <div ref="phoneCopyEl" class="split-slider__phone-copy">
         <p v-for="(line, i) in phoneIntroLines" :key="`phone-copy-${i}`">
           {{ line }}
         </p>
       </div>
-      <div ref="phoneGridEl" class="split-slider__phone-grid">
-        <button
-          v-for="thumb in phoneThumbs"
-          :key="thumb.key"
-          type="button"
-          class="split-slider__phone-thumb"
-          :aria-label="thumb.title"
-          @click="onPhoneThumb(thumb, $event)"
-        >
-          <span class="split-slider__phone-media">
-            <img :src="thumb.src" :alt="thumb.title" draggable="false" />
-          </span>
-          <span class="split-slider__phone-meta">{{ thumb.title }}</span>
-        </button>
+      <div
+        ref="phoneGridEl"
+        class="split-slider__phone-carousel"
+        @pointerdown="onPhoneCarouselPointerDown"
+        @pointermove="onPhoneCarouselPointerMove"
+      >
+        <div class="split-slider__phone-track">
+          <button
+            v-for="thumb in phoneThumbs"
+            :key="thumb.key"
+            type="button"
+            class="split-slider__phone-thumb"
+            :aria-label="thumb.title"
+            @click="onPhoneThumb(thumb, $event)"
+          >
+            <span class="split-slider__phone-media">
+              <img :src="thumb.src" :alt="thumb.title" draggable="false" />
+            </span>
+            <span class="split-slider__phone-meta">{{ thumb.title }}</span>
+          </button>
+        </div>
       </div>
+      <nav ref="phoneExploreEl" class="split-slider__phone-explore" aria-label="Explore">
+        <p class="split-slider__phone-explore-label">Explore</p>
+        <div class="split-slider__phone-explore-list">
+          <NuxtLink
+            v-for="item in phoneExploreLinks"
+            :key="item.path"
+            :to="item.path"
+            class="split-slider__phone-explore-btn"
+          >
+            {{ item.label }}
+          </NuxtLink>
+          <button
+            type="button"
+            class="split-slider__phone-explore-btn"
+            @click="openEnquire()"
+          >
+            Contact
+          </button>
+        </div>
+      </nav>
     </div>
 
     <div
@@ -134,7 +161,6 @@
 import gsap from 'gsap'
 import { SplitText } from 'gsap/SplitText'
 import { lockPageScroll, unlockPageScroll } from '~/composables/usePageScrollLock'
-import { useHomepageIntro } from '~/composables/useHomepagePreloader'
 import { isInstantProductOverlay } from '~/composables/useProductOverlay'
 
 export type SplitSliderSide = {
@@ -223,6 +249,13 @@ const PHONE_INTRO_LINES = [
   'Explore what it can become.',
 ]
 
+const PHONE_EXPLORE_LINKS = [
+  { path: '/typology', label: 'Spaces' },
+  { path: '/materials-and-forms', label: 'Materials and forms' },
+  { path: '/pre-crafted', label: 'Precrafted' },
+  { path: '/about', label: 'About' },
+] as const
+
 type PhoneThumb = {
   key: string
   src: string
@@ -239,6 +272,8 @@ const rootEl = ref<HTMLElement | null>(null)
 const leftEl = ref<HTMLElement | null>(null)
 const rightEl = ref<HTMLElement | null>(null)
 const phoneGridEl = ref<HTMLElement | null>(null)
+const phoneCopyEl = ref<HTMLElement | null>(null)
+const phoneExploreEl = ref<HTMLElement | null>(null)
 const titleEl = ref<HTMLElement | null>(null)
 const locationEl = ref<HTMLElement | null>(null)
 const linkEl = ref<HTMLElement | null>(null)
@@ -266,11 +301,9 @@ let compactMedia: MediaQueryList | null = null
 let phoneMedia: MediaQueryList | null = null
 let phone = false
 const phoneLayout = ref(false)
-const { phase: introPhase } = useHomepageIntro()
-const introHoldsCopy = computed(
-  () => introPhase.value === 'cover' || introPhase.value === 'chrome' || introPhase.value === 'type',
-)
 const phoneIntroLines = PHONE_INTRO_LINES
+const phoneExploreLinks = PHONE_EXPLORE_LINKS
+const { open: openEnquire } = useEnquireSheet()
 const phoneThumbs = computed<PhoneThumb[]>(() => {
   const thumbs: PhoneThumb[] = []
   props.slides.forEach((slide, slideIndex) => {
@@ -968,12 +1001,15 @@ const revealIntroChrome = () => {
   }, 1800)
 }
 
-/** Phone: project thumbs rise in under the parked intro copy. */
-const playPhoneThumbs = () => {
-  const nodes = phoneGridEl.value?.querySelectorAll<HTMLElement>(
-    '.split-slider__phone-thumb',
+const phoneSurfaceNodes = () =>
+  [phoneCopyEl.value, phoneGridEl.value, phoneExploreEl.value].filter(
+    (el): el is HTMLElement => !!el,
   )
-  if (!nodes?.length) return
+
+/** Phone: copy, 1-up carousel, then Explore rise in after the intro leaves. */
+const playPhoneThumbs = () => {
+  const nodes = phoneSurfaceNodes()
+  if (!nodes.length) return
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   if (reduced) {
     gsap.set(nodes, { opacity: 1, y: 0 })
@@ -981,12 +1017,12 @@ const playPhoneThumbs = () => {
   }
   gsap.fromTo(
     nodes,
-    { opacity: 0, y: 56 },
+    { opacity: 0, y: 28 },
     {
       opacity: 1,
       y: 0,
       duration: 0.85,
-      stagger: 0.07,
+      stagger: 0.12,
       ease: 'power3.out',
       overwrite: 'auto',
     },
@@ -1211,7 +1247,7 @@ const onTouchStart = (event: TouchEvent) => {
 }
 
 const onTouchMove = (event: TouchEvent) => {
-  if (compact || leaving || openingProduct.value) return
+  if (phone || compact || leaving || openingProduct.value) return
   cancelIntro()
   const y = event.touches[0]?.clientY ?? lastTouchY
   if (y !== lastTouchY) dismissScrollHint()
@@ -1225,7 +1261,7 @@ const onTouchMove = (event: TouchEvent) => {
 
 /** Finger up — start settling onto the nearest frame immediately. */
 const onTouchEnd = () => {
-  if (compact || leaving || openingProduct.value) return
+  if (phone || compact || leaving || openingProduct.value) return
   lastInputWasTouch = true
   touchSettling = true
   // Don't wait out the idle window; snap on the next ticks.
@@ -1333,10 +1369,8 @@ const restoreAfterProduct = () => {
   openingProduct.value = false
   unpinSplitFlipImage()
   if (phone) {
-    const nodes = phoneGridEl.value?.querySelectorAll<HTMLElement>(
-      '.split-slider__phone-thumb',
-    )
-    if (nodes?.length) gsap.to(nodes, { opacity: 1, y: 0, duration: 0.35, overwrite: 'auto' })
+    const nodes = phoneSurfaceNodes()
+    if (nodes.length) gsap.to(nodes, { opacity: 1, y: 0, duration: 0.35, overwrite: 'auto' })
     return
   }
   for (const el of [leftEl.value, rightEl.value]) {
@@ -1427,8 +1461,18 @@ const onColumnClick = (side: Side, event: MouseEvent) => {
   void openSide(side, slideIndex)
 }
 
+let phonePointerX = 0
+let phoneSwiped = false
+const onPhoneCarouselPointerDown = (event: PointerEvent) => {
+  phonePointerX = event.clientX
+  phoneSwiped = false
+}
+const onPhoneCarouselPointerMove = (event: PointerEvent) => {
+  if (Math.abs(event.clientX - phonePointerX) > 12) phoneSwiped = true
+}
+
 const onPhoneThumb = (thumb: PhoneThumb, event: MouseEvent) => {
-  if (openingProduct.value || leaving) return
+  if (openingProduct.value || leaving || phoneSwiped) return
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
     return
   }
@@ -1482,10 +1526,8 @@ const playLeave = () => {
 
     void (async () => {
       if (phone) {
-        const nodes = phoneGridEl.value?.querySelectorAll<HTMLElement>(
-          '.split-slider__phone-thumb',
-        )
-        if (nodes?.length) {
+        const nodes = phoneSurfaceNodes()
+        if (nodes.length) {
           await new Promise<void>((done) => {
             gsap.to(nodes, {
               opacity: 0,
@@ -1892,12 +1934,9 @@ watch(
     min-height: 100dvh;
     display: block;
     overflow: visible;
-    touch-action: pan-y;
-    padding: calc(
-        var(--header-height) + 80px +
-          var(--home-phone-copy-h, calc(clamp(25px, 4vw, 40px) * 1.15 * 2)) + 80px
-      )
-      var(--gutter) calc(5rem + var(--bucket-push, 0px));
+    touch-action: auto;
+    padding: calc(var(--header-height) + 24px) var(--gutter)
+      calc(5rem + var(--bucket-push, 0px));
     z-index: 2;
   }
 
@@ -1907,37 +1946,54 @@ watch(
     display: none;
   }
 
+  .split-slider__phone {
+    display: flex;
+    flex-direction: column;
+    gap: 32px;
+  }
+
   .split-slider__phone-copy {
-    position: absolute;
-    left: var(--gutter);
-    right: var(--gutter);
-    top: calc(var(--header-height) + 80px);
+    position: relative;
     margin: 0;
     font-family: var(--mono);
-    font-size: clamp(25px, 4vw, 40px);
+    font-size: 20px;
     font-weight: 400;
-    line-height: 1.15;
+    line-height: 1.25;
     letter-spacing: -0.02em;
     text-align: center;
-    color: #f1ede4;
-    pointer-events: none;
+    color: var(--charcoal);
+    opacity: 0;
   }
 
   .split-slider__phone-copy p {
     margin: 0;
   }
 
-  .split-slider__phone-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 5px;
-    align-items: start;
+  .split-slider__phone-carousel {
+    width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    touch-action: pan-x;
+    opacity: 0;
+  }
+
+  .split-slider__phone-carousel::-webkit-scrollbar {
+    display: none;
+  }
+
+  .split-slider__phone-track {
+    display: flex;
   }
 
   .split-slider__phone-thumb {
     display: flex;
+    flex: 0 0 100%;
     flex-direction: column;
     align-items: stretch;
+    width: 100%;
     min-width: 0;
     margin: 0;
     padding: 0;
@@ -1946,12 +2002,9 @@ watch(
     color: inherit;
     text-align: left;
     cursor: pointer;
-    opacity: 0;
     appearance: none;
-  }
-
-  .split-slider__phone-thumb:nth-child(3n) {
-    grid-column: span 2;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
   }
 
   .split-slider__phone-media {
@@ -1968,6 +2021,7 @@ watch(
     height: 100%;
     object-fit: cover;
     object-position: center center;
+    pointer-events: none;
   }
 
   .split-slider__phone-meta {
@@ -1977,7 +2031,57 @@ watch(
     letter-spacing: 0.125em;
     line-height: 1.3;
     text-transform: uppercase;
-    color: #f1ede4;
+    color: var(--charcoal);
+  }
+
+  .split-slider__phone-explore {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    opacity: 0;
+  }
+
+  .split-slider__phone-explore-label {
+    margin: 0;
+    font-family: var(--mono);
+    font-size: 9px;
+    letter-spacing: 0.16em;
+    line-height: 1;
+    text-transform: uppercase;
+    color: var(--charcoal);
+    opacity: 0.55;
+  }
+
+  .split-slider__phone-explore-list {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .split-slider__phone-explore-btn {
+    display: flex;
+    box-sizing: border-box;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    margin: 0;
+    padding: 1rem 1.25rem;
+    border: 1px solid var(--charcoal);
+    border-radius: 0;
+    background: transparent;
+    color: var(--charcoal);
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.065em;
+    line-height: 1.3;
+    text-align: center;
+    text-decoration: none;
+    text-transform: uppercase;
+    cursor: pointer;
+    appearance: none;
+  }
+
+  .split-slider__phone-explore-btn + .split-slider__phone-explore-btn {
+    margin-top: -1px;
   }
 }
 </style>

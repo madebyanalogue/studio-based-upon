@@ -47,8 +47,10 @@
       />
       <div class="products__filter-tool interface" role="search" aria-label="Filter materials and forms">
         <MorphingSelect
+          ref="filterSelectEl"
           label="Filter by type"
-          :direction="filterMenuDirection"
+          :direction="phoneUi ? 'up' : filterMenuDirection"
+          :plain="phoneUi"
           :options="filterSelectOptions"
           :model-value="activeFilter"
           @update:model-value="selectFilter"
@@ -837,15 +839,25 @@ const parkTitleSharp = () => {
 }
 
 const dockEl = ref<HTMLElement | null>(null)
+const filterSelectEl = ref<{ close?: (restoreFocus?: boolean) => void } | null>(null)
 /** Starts away so the filter + grid select rise in on first paint. */
 const dockAway = ref(true)
 /** Filter sits in document flow on mobile, so the menu opens down. */
 const filterMenuDirection = ref<'up' | 'down'>('up')
 const ARCHIVE_INLINE_DOCK_MQ = '(max-width: 860px)'
+const ARCHIVE_PHONE_MQ = '(max-width: 767px)'
 const archiveDockIsInline = () =>
   import.meta.client && window.matchMedia(ARCHIVE_INLINE_DOCK_MQ).matches
+const archiveIsPhone = () =>
+  import.meta.client && window.matchMedia(ARCHIVE_PHONE_MQ).matches
+const phoneUi = ref(false)
 const syncFilterMenuDirection = () => {
-  filterMenuDirection.value = archiveDockIsInline() ? 'down' : 'up'
+  phoneUi.value = archiveIsPhone()
+  filterMenuDirection.value = phoneUi.value
+    ? 'up'
+    : archiveDockIsInline()
+      ? 'down'
+      : 'up'
 }
 let dockTween: gsap.core.Tween | null = null
 let headerTween: gsap.core.Tween | null = null
@@ -891,6 +903,32 @@ const riseArchiveDock = () => {
         dockAway.value = false
         resolve()
       },
+    })
+  })
+}
+
+/** Phone and desktop docks sit on the bottom edge. */
+const dockLeaveTravel = () => dockTravel()
+
+/** Reverse of riseArchiveDock — slide the filter + grid select off before unmount. */
+const sinkArchiveDock = () => {
+  const dock = dockEl.value
+  if (!dock) return Promise.resolve()
+  filterSelectEl.value?.close?.(false)
+  dockTween?.kill()
+  dockAway.value = true
+  const travel = dockLeaveTravel()
+  if (prefersReducedMotion()) {
+    gsap.set(dock, { y: travel })
+    return Promise.resolve()
+  }
+  return new Promise<void>((resolve) => {
+    dockTween = gsap.to(dock, {
+      y: travel,
+      duration: 1.05,
+      ease: 'power3.in',
+      overwrite: true,
+      onComplete: resolve,
     })
   })
 }
@@ -1029,6 +1067,12 @@ const swapTitleGooey = async (next: string) => {
 
 const setupTitleGooey = async (opts?: { startHidden?: boolean }) => {
   if (!import.meta.client || !titleEl.value) return
+  if (archiveIsPhone()) {
+    teardownTitleGooey()
+    titlePaintReady.value = true
+    gsap.set(titleEl.value, { clearProps: 'opacity,filter' })
+    return
+  }
 
   teardownTitleGooey()
   gsap.registerPlugin(ScrollTrigger, SplitText)
@@ -1092,6 +1136,12 @@ const setupTitleGooey = async (opts?: { startHidden?: boolean }) => {
 }
 
 const bootTitleGooey = async (opts?: { startHidden?: boolean }) => {
+  if (archiveIsPhone()) {
+    titleGooeyBooted = false
+    titlePaintReady.value = true
+    if (titleEl.value) gsap.set(titleEl.value, { clearProps: 'opacity,filter' })
+    return
+  }
   titleGooeyBooted = true
   await setupTitleGooey(opts)
 }
@@ -1395,9 +1445,7 @@ const setGridMode = (uniform: boolean) => {
   if (evenGrid.value === uniform) return
   gridMode.value = uniform ? 'uniform' : 'organic'
   holdDocumentHeight()
-  // A shrinking grid emits a native scroll that would otherwise zero the ease.
   const lenis = pageLenis()
-  if (lenis) lenis.isScrolling = 'smooth'
   const grid = gridEl.value
   if (!import.meta.client || !grid || prefersReducedMotion()) {
     evenGrid.value = uniform
@@ -1476,14 +1524,26 @@ const setGridMode = (uniform: boolean) => {
   const narrowGrid = window.matchMedia('(max-width: 767px)').matches
   const startFlip = () => {
     if (gen !== gridModeGen) return
+    // Flip stores viewport rects. Scroll must not move between getState and
+    // Flip.from — a Lenis glide here made tiles jump into the sticky header
+    // when uniform → organic shortened the page.
+    const lockedY = Math.max(
+      window.scrollY || 0,
+      lenis?.animatedScroll ?? lenis?.scroll ?? 0,
+    )
+    if (lenis) lenis.isScrolling = false
     const state = Flip.getState(targets)
     evenGrid.value = uniform
     gridAnimating.value = true
     void nextTick(() => {
       if (gen !== gridModeGen) return
+      if (lenis) {
+        lenis.scrollTo(lockedY, { immediate: true, force: true })
+        lenis.isScrolling = false
+      } else {
+        window.scrollTo({ top: lockedY, left: 0, behavior: 'auto' })
+      }
       if (narrowGrid) pinMeta('0')
-      // Layout is the new grid immediately; glide while that range is still held open.
-      glideGridScroll()
       Flip.from(state, {
         duration: 0.75,
         ease: 'power3.inOut',
@@ -1496,6 +1556,7 @@ const setGridMode = (uniform: boolean) => {
         onComplete: () => {
           if (gen !== gridModeGen) return
           gridAnimating.value = false
+          // Settle scroll only after the tiles have landed.
           finishGridScroll(true)
           if (!narrowGrid) return
           fadeMeta(1, releaseMeta)
@@ -1600,26 +1661,6 @@ const gridScrollLimit = () => {
     bottom += Number.parseFloat(getComputedStyle(page).paddingBottom) || 0
   }
   return Math.max(0, bottom - window.innerHeight)
-}
-
-/** Glide toward the grid bottom while the old document height is held open. */
-const glideGridScroll = () => {
-  const gen = scrollSettleGen
-  const lenis = pageLenis()
-  const limit = gridScrollLimit()
-  const pos = Math.max(window.scrollY || 0, lenis?.animatedScroll ?? 0)
-  if (!lenis || pos <= limit + 1) return
-  lenis.isScrolling = 'smooth'
-  lenis.scrollTo(limit, {
-    force: true,
-    duration: 0.75,
-    onComplete: () => {
-      if (gen !== scrollSettleGen) return
-      const live = Math.max(window.scrollY || 0, lenis.animatedScroll)
-      if (live > gridScrollLimit() + 1) return
-      releaseDocumentHeight()
-    },
-  })
 }
 
 /** Drop the height hold once the grid and the glide have both landed. */
@@ -1982,10 +2023,11 @@ const runPageIntro = async () => {
   scrollPageToTop()
 
   gridAnimating.value = true
-  titleSwapLock = true
+  const phone = archiveIsPhone()
+  titleSwapLock = !phone
   parkArchiveDockOffscreen()
 
-  await bootTitleGooey({ startHidden: true })
+  await bootTitleGooey({ startHidden: !phone })
   await nextTick()
   parkArchiveDockOffscreen()
 
@@ -2000,16 +2042,18 @@ const runPageIntro = async () => {
   await Promise.all([
     animateCardsIn(prepared),
     riseArchiveDock(),
-    (async () => {
-      await waitMs(INTRO_TITLE_DELAY_MS)
-      await playTitleGooeyIn(1)
-    })(),
+    phone
+      ? Promise.resolve()
+      : (async () => {
+          await waitMs(INTRO_TITLE_DELAY_MS)
+          await playTitleGooeyIn(1)
+        })(),
   ])
 
   if (pageOutroRan) return
 
   titleSwapLock = false
-  applyTitleGooey(scrollTitleEffect())
+  if (!phone) applyTitleGooey(scrollTitleEffect())
   gridAnimating.value = false
   filterTransitionsReady = true
 }
@@ -2041,6 +2085,7 @@ const runPageOutro = async () => {
   await Promise.all([
     animateCardsOut(cards),
     titleGooeyBooted ? titleGooeyOut() : Promise.resolve(),
+    sinkArchiveDock(),
   ])
 
   // Hold the melted title hidden through unmount (no solid flash).
@@ -2058,6 +2103,7 @@ onMounted(() => {
   scrollPageToTop()
   syncFilterMenuDirection()
   window.matchMedia(ARCHIVE_INLINE_DOCK_MQ).addEventListener('change', syncFilterMenuDirection)
+  window.matchMedia(ARCHIVE_PHONE_MQ).addEventListener('change', syncFilterMenuDirection)
   window.addEventListener('pageshow', onPageShow)
   document.addEventListener('pointerdown', onSearchPointerDown)
 
@@ -2097,6 +2143,7 @@ onBeforeUnmount(() => {
   clearScatteredTiles()
   gridEl.value?.classList.remove('products__grid--meta-hold')
   window.matchMedia(ARCHIVE_INLINE_DOCK_MQ).removeEventListener('change', syncFilterMenuDirection)
+  window.matchMedia(ARCHIVE_PHONE_MQ).removeEventListener('change', syncFilterMenuDirection)
   window.removeEventListener('pageshow', onPageShow)
   document.removeEventListener('pointerdown', onSearchPointerDown)
   history.scrollRestoration = 'auto'
@@ -2640,8 +2687,8 @@ useHead(() => ({
 .products__grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--products-grid-gap);
-  align-items: start;
+  gap: 40px var(--products-grid-gap);
+  align-items: end;
   margin: 0 var(--gutter);
   opacity: 0;
   grid-auto-flow: dense;
@@ -2818,8 +2865,11 @@ useHead(() => ({
 }
 
 @media (max-width: 767px) {
-  .products__grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .products__grid,
+  .products__grid--even,
+  .products__grid--filtered {
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-auto-flow: row;
   }
 
   .products__grid :deep(.product-card--archive-medium),
@@ -2828,7 +2878,7 @@ useHead(() => ({
   .products__spacer.product-card--archive-large,
   .products__grid :deep(.product-card--archive-full),
   .products__spacer.product-card--archive-full {
-    grid-column: span 2;
+    grid-column: 1 / -1 !important;
   }
 }
 
@@ -2848,32 +2898,37 @@ useHead(() => ({
   }
 }
 
-/* Phone: one landscape layout, 2-up / 1-up / 2-up among visible tiles. */
+/* Phone: every thumbnail is full-width with one shared landscape frame. */
 @media (max-width: 767px) {
   .products__grid :deep(.product-card),
+  .products__grid--even :deep(.product-card),
+  .products__grid--filtered :deep(.product-card),
   .products__grid .products__spacer {
     --thumb-ar: 1.5 !important;
-    grid-column: span 1 !important;
+    grid-column: 1 / -1 !important;
+    width: 100%;
+    max-width: none;
   }
 
-  .products__grid :deep(.product-card:nth-child(3n of :not(.is-filtered-out))),
-  .products__grid .products__spacer:nth-child(3n of :not(.is-filtered-out)) {
-    grid-column: span 2 !important;
+  .products__grid :deep(.product-card__media),
+  .products__grid--even :deep(.product-card__media),
+  .products__grid--filtered :deep(.product-card__media) {
+    width: 100%;
+    height: auto !important;
+    aspect-ratio: 1.5 !important;
   }
 
-  .products__grid--filtered {
-    grid-template-columns: minmax(0, 1fr);
+  .products__grid :deep(.product-card__image),
+  .products__grid--even :deep(.product-card__image),
+  .products__grid--filtered :deep(.product-card__image) {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center center;
   }
 
-  .products__grid--filtered :deep(.product-card),
-  .products__grid--filtered .products__spacer,
-  .products__grid--filtered :deep(.product-card:nth-child(3n of :not(.is-filtered-out))),
-  .products__grid--filtered .products__spacer:nth-child(3n of :not(.is-filtered-out)) {
-    grid-column: span 1 !important;
-  }
-
-  .products__grid--filtered .products__spacer {
-    display: none;
+  .products__grid .products__spacer {
+    display: none !important;
   }
 }
 
@@ -2933,6 +2988,166 @@ useHead(() => ({
 
   .products__grid-wrap {
     /* padding-bottom: 2rem; */
+  }
+}
+
+@media (max-width: 767px) {
+  .products {
+    padding-bottom: calc(3.5rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .products__header {
+    position: relative;
+    top: auto;
+    z-index: 0;
+    padding-top: calc(var(--header-height) + 1.25rem);
+    padding-bottom: 1.25rem;
+  }
+
+  .products__title {
+    width: auto;
+    max-width: none;
+    transform: none;
+    filter: none !important;
+    will-change: auto;
+  }
+
+  .products__title :deep(.products__title-word) {
+    will-change: auto;
+  }
+
+  .products__dock,
+  .products__dock--away {
+    position: fixed;
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: stretch;
+    min-height: calc(3.15rem + env(safe-area-inset-bottom, 0px));
+    padding: 0 var(--gutter) env(safe-area-inset-bottom, 0px);
+    border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+    border-bottom: 0;
+    background: var(--background-color);
+    transform: none;
+    pointer-events: auto;
+  }
+
+  .products__filter-tool {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    width: 100%;
+    max-width: none;
+  }
+
+  .products__search {
+    order: -1;
+    --search-size: 2.75rem;
+    --search-open-width: min(12.5rem, calc(100% - 7.5rem));
+    height: 2.75rem;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .products__search--open {
+    flex: 1 1 auto;
+    width: var(--search-open-width);
+    max-width: var(--search-open-width);
+    padding: 0;
+  }
+
+  .products__filter-tool :deep(.msel) {
+    flex: 0 0 auto;
+    width: auto;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .products__filter-tool :deep(.msel__stack) {
+    width: auto !important;
+  }
+
+  .products__filter-tool :deep(.msel__goo),
+  .products__filter-tool :deep(.msel__trigger-bg),
+  .products__filter-tool :deep(.msel__trigger-bg-crisp),
+  .products__filter-tool :deep(.msel__panel-bg) {
+    display: none;
+  }
+
+  .products__filter-tool :deep(.msel__trigger) {
+    justify-content: flex-end;
+    gap: 0.55rem;
+    min-height: 3.15rem;
+    padding: 0;
+    border-radius: 0;
+    color: inherit;
+  }
+
+  .products__filter-tool :deep(.msel__value),
+  .products__filter-tool :deep(.msel__value-roller) {
+    position: static;
+    flex: 0 1 auto;
+    overflow: visible;
+    height: auto;
+  }
+
+  .products__filter-tool :deep(.msel__value-face) {
+    position: static;
+    transform: none;
+  }
+
+  .products__filter-tool :deep(.msel__value-face--next) {
+    display: none;
+  }
+
+  .products__filter-tool :deep(.msel__caret) {
+    width: 18px;
+    height: 18px;
+  }
+
+  .products__filter-tool :deep(.msel__panel) {
+    position: fixed;
+    left: 0;
+    right: 0;
+    top: auto;
+    bottom: calc(3.15rem + env(safe-area-inset-bottom, 0px));
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    padding: 0.35rem 0;
+    border: 0;
+    border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+    border-radius: 0;
+    background: var(--background-color);
+  }
+
+  .products__filter-tool :deep(.msel__option) {
+    padding: 0.85rem var(--gutter);
+    border-radius: 0;
+  }
+
+  .products__filter-tool :deep(.msel__option-inner) {
+    opacity: 1;
+    color: inherit;
+  }
+
+  .products__filter-tool :deep(.msel__highlight) {
+    display: none;
   }
 }
 </style>

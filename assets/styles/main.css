@@ -55,7 +55,7 @@
   --rail-aspect: 5/4;
   --rail-aspect: 5/4;
 
-  --pdp-gallery-padding:60px;
+  --pdp-gallery-padding:40px;
   --pdp-gallery-gap: 8px;
   --products-grid-gap: 30px;
   --products-grid-gap: 15px;
@@ -63,7 +63,7 @@
   --pdp-aside-left: 30px;
   --pdp-aside-top: 30px;
 
-  --pdp-gallery-gap: 60px;
+  --pdp-gallery-gap: 30px;
 
 
   --card-pad: 0;
@@ -77,6 +77,12 @@
 @media (min-width: 660px) {
   :root {
     --stack-cols: 3;
+  }
+}
+
+@media (max-width: 767px) {
+  :root {
+    --stack-clearance: 50px;
   }
 }
 

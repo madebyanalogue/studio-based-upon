@@ -55,13 +55,13 @@ export const isInstantProductOverlay = () =>
   import.meta.client && window.matchMedia(PRODUCT_OVERLAY_INSTANT_MQ).matches
 
 /** Cream fade behind the open flyer. Keep in sync with ProductOverlay CSS. */
-export const PRODUCT_OVERLAY_BACKDROP_OPEN_MS = 180
+export const PRODUCT_OVERLAY_BACKDROP_OPEN_MS = 800
 /** Brief hold after the cream is in, before the thumbnail flies. */
 export const PRODUCT_OVERLAY_FLYER_PAUSE_MS = 0
 export const PRODUCT_OVERLAY_FLIP_OPEN_S = 1.5
 export const PRODUCT_OVERLAY_FLIP_CLOSE_S = 1.5
 /** Materials & Forms grid — same flight as MWG 119. */
-export const ARCHIVE_PDP_OPEN_S = 0.78
+export const ARCHIVE_PDP_OPEN_S = 0.48
 export const ARCHIVE_PDP_OPEN_EASE = 'power4.inOut'
 export const ARCHIVE_PDP_CLOSE_S = 0.78
 export const ARCHIVE_PDP_CLOSE_EASE = 'power4.inOut'
@@ -73,7 +73,7 @@ export const PRODUCT_OVERLAY_UI_FADE_MS = 0
 
 /** Beat on the landed flyer before the cream clears, then the fade itself. */
 export const PRODUCT_OVERLAY_CLOSE_FLYER_HOLD_MS = 60
-export const PRODUCT_OVERLAY_CLOSE_FLYER_FADE_MS = 220
+export const PRODUCT_OVERLAY_CLOSE_FLYER_FADE_MS = 800
 
 /** Close backdrop fade — CSS + finishClose timeout must share this. Ends with the flyer. */
 export const PRODUCT_OVERLAY_BACKDROP_CLOSE_MS =
@@ -394,6 +394,14 @@ export const useProductOverlay = () => {
   const flipSourceIsCurate = () =>
     !!(import.meta.client && flipSourceEl && flipSourceEl.closest('.showcase'))
 
+  /** True when the Flip shell is a Typology row thumbnail */
+  const flipSourceIsTypology = () =>
+    !!(
+      import.meta.client &&
+      flipSourceEl &&
+      flipSourceEl.closest('[data-typology-rail]')
+    )
+
   /** True when the Flip shell is a (Pre)Crafted finish thumbnail */
   const flipSourceIsPrecrafted = () =>
     !!(import.meta.client && flipSourceEl && flipSourceEl.closest('.precrafted__finish'))
@@ -573,6 +581,7 @@ export const useProductOverlay = () => {
     flipSourceIsDiscoveryKebab,
     flipSourceIsCart,
     flipSourceIsCurate,
+    flipSourceIsTypology,
     flipSourceIsPrecrafted,
     flipSourceStartsImmediately,
     getFlipImageUrl,

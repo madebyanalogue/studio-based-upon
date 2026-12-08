@@ -167,7 +167,21 @@
       <button type="button" class="enquire__send" @click="resetForm">Send another enquiry</button>
     </div>
 
-    <form v-else class="enquire__form" novalidate @submit.prevent="submit">
+    <form v-else class="enquire__form" novalidate @submit.prevent="submit" @focusin="lockFieldZoom" @focusout="unlockFieldZoom">
+      <section class="enquire__about">
+        <p class="interface muted enquire__about-title">Working with Us</p>
+        <div class="enquire__about-copy">
+          <p class="mono-copy">
+            You are a critical part of our process. We collaborate closely with our clients, designers
+            and architects to realise work for private residences, yachts, hotels,
+            restaurants and fashion houses.
+          </p>
+          <p class="mono-copy">
+            Share a selection, a drawing, or a few words about the project. We will be
+            in touch to talk through material, scale and how the work is made.
+          </p>
+        </div>
+      </section>
       <div class="enquire__fields">
         <label class="enquire__field">
           <span class="enquire__label interface">
@@ -210,13 +224,26 @@
         <div class="enquire__attach-sheet" :style="attachmentsLiftStyle">
         <button
           type="button"
-          class="enquire__attach-trigger"
+          class="enquire__attach-trigger enquire__attach-toggle"
           :aria-expanded="attachmentsOpen"
           @click="toggleAttachments"
         >
           <span class="interface">Attachments</span>
           <span class="enquire__attach-mark" aria-hidden="true" />
         </button>
+        <div class="enquire__attach-head">
+          <span class="interface">Attachments</span>
+          <label class="enquire__upload interface">
+            <input
+              type="file"
+              class="sr-only"
+              multiple
+              accept="image/*,.pdf,.doc,.docx"
+              @change="onFilesSelected"
+            />
+            Add files
+          </label>
+        </div>
         <div class="enquire__attach-panel">
           <div class="enquire__attach-panel-inner">
             <div class="enquire__attach-body">
@@ -262,19 +289,22 @@
 
       <div class="enquire__field enquire__attach enquire__attach--picks" :class="{ 'enquire__attach--open': selectionsOpen }">
         <button type="button" class="enquire__attach-trigger enquire__attach-sizer" tabindex="-1" aria-hidden="true">
-          <span class="interface">Include selections</span>
+          <span class="interface">include my selections</span>
           <span class="enquire__attach-mark" aria-hidden="true" />
         </button>
         <div ref="selectionsSheetEl" class="enquire__attach-sheet">
         <button
           type="button"
-          class="enquire__attach-trigger"
+          class="enquire__attach-trigger enquire__attach-toggle"
           :aria-expanded="selectionsOpen"
           @click="toggleSelections"
         >
-          <span class="interface">Include selections</span>
+          <span class="interface">include my selections</span>
           <span class="enquire__attach-mark" aria-hidden="true" />
         </button>
+        <div class="enquire__attach-head">
+          <span class="interface">include my selections</span>
+        </div>
         <div class="enquire__attach-panel">
           <div class="enquire__attach-panel-inner">
             <div class="enquire__attach-body enquire__moodboards">
@@ -329,90 +359,6 @@
         </button>
       </div>
     </form>
-
-      <div class="enquire__extras">
-        <div
-          class="enquire__field enquire__attach enquire__attach--info enquire__attach--about"
-          :class="{ 'enquire__attach--open': aboutOpen }"
-        >
-          <div class="enquire__attach-sheet">
-            <button
-              type="button"
-              class="enquire__attach-trigger"
-              :aria-expanded="aboutOpen"
-              @click="toggleAbout"
-            >
-              <span class="interface">Working with Us</span>
-              <span class="enquire__attach-mark" aria-hidden="true" />
-            </button>
-            <div class="enquire__attach-panel">
-              <div class="enquire__attach-panel-inner">
-                <div class="enquire__attach-body enquire__info-copy">
-                  <p class="mono-copy">
-                    You are a critical part of our process. We collaborate closely with our clients, designers
-                    and architects to realise work for private residences, yachts, hotels,
-                    restaurants and fashion houses.
-                  </p>
-                  <p class="mono-copy">
-                    Share a selection, a drawing, or a few words about the project. We will be
-                    in touch to talk through material, scale and how the work is made.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div
-          class="enquire__field enquire__attach enquire__attach--info enquire__attach--contact"
-          :class="{ 'enquire__attach--open': contactOpen }"
-        >
-          <div class="enquire__attach-sheet">
-            <button
-              type="button"
-              class="enquire__attach-trigger"
-              :aria-expanded="contactOpen"
-              @click="toggleContact"
-            >
-              <span class="interface">Contact info</span>
-              <span class="enquire__attach-mark" aria-hidden="true" />
-            </button>
-            <div class="enquire__attach-panel">
-              <div class="enquire__attach-panel-inner">
-                <div class="enquire__attach-body enquire__info-copy">
-                  <p class="mono-copy enquire__aside-line">
-                    <a :href="`tel:${phoneTel}`">{{ phone }}</a>
-                  </p>
-                  <p class="mono-copy enquire__aside-line">
-                    <a :href="`mailto:${enquiryEmail}`">{{ enquiryEmail }}</a>
-                  </p>
-                  <p v-if="studioAddress" class="mono-copy enquire__aside-line">
-                    {{ studioAddress }}
-                  </p>
-                  <div class="enquire__info-links">
-                    <a
-                      class="interface"
-                      href="https://www.instagram.com/studiobasedupon"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      Ig
-                    </a>
-                    <a
-                      class="interface"
-                      href="https://www.pinterest.com/Studio_Based_Upon/"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      Pi
-                    </a>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
 
       </div>
       </div>
@@ -626,14 +572,33 @@ const windowDragging = ref(false)
 const windowDrag = ref({ x: 0, y: 0 })
 const attachmentsOpen = ref(false)
 const selectionsOpen = ref(false)
-const aboutOpen = ref(false)
-const contactOpen = ref(false)
 
 const WINDOW_CLIP_MS = 700
 /** Overlay fade-out; keep the sheet mounted until this finishes. */
 const OVERLAY_FADE_MS = 1400
 const MOBILE_ENQUIRE_MQ = '(max-width: 900px)'
+const VIEWPORT_DEFAULT = 'width=device-width, initial-scale=1'
+const VIEWPORT_FIELD_LOCK = 'width=device-width, initial-scale=1, maximum-scale=1'
 const mobileEnquire = ref(false)
+
+const setEnquireViewport = (locked: boolean) => {
+  const meta = document.querySelector('meta[name="viewport"]')
+  if (!meta) return
+  meta.setAttribute('content', locked ? VIEWPORT_FIELD_LOCK : VIEWPORT_DEFAULT)
+}
+
+const lockFieldZoom = (event: FocusEvent) => {
+  if (!isMobileEnquire()) return
+  const target = event.target
+  if (!(target instanceof HTMLElement) || !target.matches('input, textarea, select')) return
+  setEnquireViewport(true)
+}
+
+const unlockFieldZoom = (event: FocusEvent) => {
+  const next = event.relatedTarget
+  if (next instanceof HTMLElement && next.closest('.enquire__form')) return
+  setEnquireViewport(false)
+}
 
 const isMobileEnquire = () => mobileEnquire.value
 
@@ -702,22 +667,8 @@ const resetWindow = () => {
 }
 
 const closeAccordions = () => {
-  aboutOpen.value = false
-  contactOpen.value = false
   attachmentsOpen.value = false
   selectionsOpen.value = false
-}
-
-const toggleAbout = () => {
-  const next = !aboutOpen.value
-  closeAccordions()
-  aboutOpen.value = next
-}
-
-const toggleContact = () => {
-  const next = !contactOpen.value
-  closeAccordions()
-  contactOpen.value = next
 }
 
 const toggleAttachments = () => {
@@ -884,6 +835,7 @@ onMounted(() => {
 onUnmounted(() => {
   mobileEnquireMq?.removeEventListener('change', syncMobileEnquire)
   mobileEnquireMq = null
+  setEnquireViewport(false)
   document.documentElement.classList.remove('enquire-open')
   const lenis = useNuxtApp().$lenis as { start?: () => void } | undefined
   lenis?.start?.()
@@ -959,7 +911,7 @@ useHead(() => {
   z-index: 2;
   margin: 0;
   padding: 27px var(--enquire-pad);
-  border-bottom: var(--enquire-border-style);
+  border-bottom: 1px solid var(--grid-line);
   background: white;
   cursor: grab;
   touch-action: none;
@@ -1521,38 +1473,14 @@ useHead(() => {
   position: relative;
 }
 
-.enquire__attach--info {
-  display: none;
-}
-
-.enquire__extras {
+.enquire__about,
+.enquire__attach-head {
   display: none;
 }
 
 .enquire__file-pick,
 .enquire__file-pick-note {
   display: none;
-}
-
-.enquire__info-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 0 var(--enquire-pad) var(--enquire-title-pad);
-}
-
-.enquire__info-copy .mono-copy {
-  min-width: 0;
-}
-
-.enquire__info-links {
-  display: flex;
-  gap: 16px;
-}
-
-.enquire__info-copy a {
-  color: currentColor;
-  text-decoration: none;
 }
 
 .enquire__field input:hover,
@@ -1847,22 +1775,63 @@ useHead(() => {
     display: none;
   }
 
-  .enquire__extras {
-    display: block;
-    margin-top: auto;
-    border-top: var(--enquire-border-style);
+  .enquire__about {
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+    padding: var(--enquire-pad);
+    border-bottom: var(--enquire-border-style);
   }
 
-  .enquire__extras .enquire__attach:first-child .enquire__attach-sheet {
-    border-top: 0;
+  .enquire__about-title {
+    margin: 0;
+    color: var(--muted);
   }
 
-  .enquire__attach--info {
-    display: block;
+  .enquire__about-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
   }
 
-  .enquire__attach-sizer {
+  .enquire__about-copy .mono-copy {
+    min-width: 0;
+    font-size: 11px;
+    line-height: 1.8;
+  }
+
+  .interface {
+    font-size: 11px;
+  }
+
+  .enquire__attach-sizer,
+  .enquire__attach-toggle {
     display: none;
+  }
+
+  .enquire__attach-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    width: 100%;
+    box-sizing: border-box;
+    padding: var(--enquire-title-pad) 0;
+  }
+
+  .enquire__upload {
+    flex: none;
+    display: grid;
+    place-items: center;
+    margin: 0;
+    padding: 0.4rem 0.65rem;
+    border: 0;
+    border-radius: var(--ui-border-radius);
+    background: #e6e6e6;
+    color: #111;
+    font-size: var(--text-sm);
+    line-height: 1.2;
+    cursor: pointer;
   }
 
   .enquire__attach-sheet {
@@ -1872,9 +1841,26 @@ useHead(() => {
     transform: none !important;
   }
 
+  .enquire__attach--files .enquire__attach-panel,
+  .enquire__attach--picks .enquire__attach-panel {
+    display: block;
+  }
+
+  .enquire__attach-panel-inner {
+    overflow: visible;
+  }
+
+  .enquire__message-block > .enquire__field:not(.enquire__attach) {
+    border-bottom: none;
+    flex: none;
+    padding: 0 var(--enquire-pad) var(--enquire-pad);
+  }
+
   .enquire__message-block > .enquire__attach,
   .enquire__message-block > .enquire__attach:first-of-type {
+    border-top: 0;
     border-bottom: 0;
+    padding-inline: var(--enquire-pad);
   }
 
   .enquire__message-block > .enquire__attach .enquire__attach-sheet,
@@ -1882,8 +1868,14 @@ useHead(() => {
   .enquire__message-block > .enquire__attach:first-of-type.enquire__attach--open .enquire__attach-sheet,
   .enquire__attach--open + .enquire__attach .enquire__attach-sheet,
   .enquire__message-block > .enquire__attach + .enquire__attach .enquire__attach-sheet {
-    border-top: var(--enquire-border-style);
+    border-top: 0;
     border-bottom: 0;
+  }
+
+  .enquire__board-list,
+  .enquire__empty,
+  .enquire__files {
+    padding-inline: 0;
   }
 
   .enquire__columns,
@@ -1943,43 +1935,43 @@ useHead(() => {
     color: inherit;
   }
 
+  .enquire__columns,
+  .enquire--intro .enquire__columns,
   .enquire__stage {
-    --enquire-copy: 16px;
+    --enquire-pad: 35px;
+  }
+
+  .enquire__stage {
+    --enquire-copy: 14px;
+    --enquire-send-bar: calc(3.25rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .enquire__form {
+    padding-bottom: var(--enquire-send-bar);
+  }
+
+  .enquire__actions {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 6;
+    padding: 0;
+  }
+
+  .enquire__send {
+    min-height: var(--enquire-send-bar);
+    padding: 0.9rem var(--gutter) calc(0.9rem + env(safe-area-inset-bottom, 0px));
   }
 
   .enquire__drop {
-    min-height: 0;
-    padding: 1.35rem var(--enquire-pad);
-    gap: 0.7rem;
-  }
-
-  .enquire__drop-title,
-  .enquire__drop-note {
     display: none;
   }
 
-  .enquire__file-pick {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 10.5rem;
-    padding: 0.7rem 1.1rem;
-    border-radius: var(--ui-border-radius);
-    background: #111;
-    color: #fff;
-    font-family: var(--mono);
-    font-size: 12px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-
-  .enquire__file-pick-note {
-    display: block;
-    max-width: 18rem;
-    font-family: var(--mono);
-    font-size: 11px;
-    line-height: 1.5;
-    color: color-mix(in srgb, var(--charcoal) 55%, transparent);
+  .enquire__moodboards {
+    padding-top: 0;
+    padding-bottom: var(--enquire-pad);
+    gap: 16px;
   }
 
   .enquire__field textarea {
@@ -1987,10 +1979,37 @@ useHead(() => {
   }
 
   .enquire__fields {
+    --enquire-title-pad: 14px;
+    --enquire-field-pad: 12px;
     grid-template-columns: 1fr;
+    padding: 10px var(--enquire-pad);
+  }
+
+  .enquire__label {
+    padding: 21px 0 15px;
+  }
+
+  .enquire__field {
+    border-bottom: none;
+  }
+
+  .enquire__field input,
+  .enquire__field textarea {
+    padding-inline: 12px;
+    background: #f5f5f5;
+  }
+
+  .enquire__field input:hover,
+  .enquire__field textarea:hover,
+  .enquire__field input:focus,
+  .enquire__field textarea:focus,
+  .enquire__field input:active,
+  .enquire__field textarea:active {
+    background: #f2f2f2;
   }
 
   .enquire__fields > .enquire__field,
+  .enquire__fields > .enquire__field:not(.enquire__field--full),
   .enquire__field--full {
     grid-column: auto;
     border-right: 0;
