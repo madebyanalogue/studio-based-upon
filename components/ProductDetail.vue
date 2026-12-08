@@ -752,7 +752,10 @@ const prepareGalleryEntries = async (entries: GalleryEntry[], limit = 3) => {
         return
       }
       const { w, h } = await loadGalleryImageMeta(entry.src)
-      if (w > 0 && h > 0) galleryAspects[entry.id] = w / h
+      // Keep the thumb-seeded AR while the open Flip is flying.
+      if (w > 0 && h > 0 && !galleryAspectLockedForOpen()) {
+        galleryAspects[entry.id] = w / h
+      }
       galleryReady[entry.id] = true
     }),
   )
@@ -760,6 +763,10 @@ const prepareGalleryEntries = async (entries: GalleryEntry[], limit = 3) => {
     if (entry.kind === 'image') void prefetchImage(entry.src)
   }
 }
+
+/** Open flyer owns the landing frame size — don't let hero decode reflow it mid-flight. */
+const galleryAspectLockedForOpen = () =>
+  flipStarted.value && !contentReady.value && !flipCloseStarted.value
 
 const markGalleryImageReady = (index: number, img?: HTMLImageElement | null) => {
   const entry = galleryEntries.value[index]
@@ -769,7 +776,7 @@ const markGalleryImageReady = (index: number, img?: HTMLImageElement | null) => 
     stripRef.value?.querySelector<HTMLImageElement>(
       `[data-strip-index="${index}"] .pdp__hero-image`,
     )
-  if (node?.naturalWidth && node.naturalHeight) {
+  if (node?.naturalWidth && node.naturalHeight && !galleryAspectLockedForOpen()) {
     const ratio = node.naturalWidth / node.naturalHeight
     if (galleryAspects[entry.id] !== ratio) galleryAspects[entry.id] = ratio
   }
@@ -2104,15 +2111,14 @@ const runFlipOpen = async () => {
     return
   }
 
-  // Animate chrome in after the flyer lands (not on hard-load / standalone).
-  chromeEnterMotion.value = true
-
   const fromArchive = flipSourceIsArchiveGrid()
   const fromCart = flipSourceIsCart()
   const fromPrecrafted = flipSourceIsPrecrafted()
   /** Fly the on-screen bitmap; sharpen under the flyer after landing. */
   const flyThumbFirst = fromArchive || fromCart
   const earlyFlyer = document.querySelector<HTMLElement>('[data-pdp-open-flyer]')
+  // Chrome enters on land — animating it during the flight fights the flyer for frames.
+  if (!flyThumbFirst) chromeEnterMotion.value = true
 
   // Source is already locked at hover look from open() — keep it through load
   // unless the click-frame cover flyer already hid it.
@@ -2139,31 +2145,27 @@ const runFlipOpen = async () => {
   if (!fromPrecrafted && !flyThumbFirst) await waitForImage(hero)
   if (flipOpenWasAborted(gen)) return
 
+  // Flush the seeded --pdp-ar (one tick + paint) so Flip measures the real
+  // landing box — skipping this made dest jump and the flight feel jerky.
+  await nextTick()
+  if (flipOpenWasAborted(gen)) return
+  await new Promise<void>((resolve) => {
+    requestAnimationFrame(() => resolve())
+  })
   if (!flyThumbFirst) {
-    await nextTick()
-    if (flipOpenWasAborted(gen)) return
-    // Let flex layout resolve real image boxes before Flip measures
     await new Promise<void>((resolve) => {
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      requestAnimationFrame(() => resolve())
     })
-    scrollGalleryInitial()
-    await nextTick()
-  } else {
-    // Seeded AR is enough for a real destination — don't burn frames settling.
-    scrollGalleryInitial()
   }
+  if (flipOpenWasAborted(gen)) return
+  scrollGalleryInitial()
   // Re-bind in case the strip shifted the active image node
   bindHeroToIndex(selectedIndex.value)
   const flipHero = heroRef.value || hero
 
   // Hide hero first so we don't flash the final size before Flip
   gsap.set(flipHero, { visibility: 'hidden' })
-  if (!flyThumbFirst) {
-    await nextTick()
-    void flipHero.offsetWidth
-  } else {
-    void flipHero.offsetWidth
-  }
+  void flipHero.offsetWidth
 
   const requestedFlip = getFlipImageUrl()
   const heroSrc = flipHero.currentSrc || flipHero.src
@@ -2246,6 +2248,7 @@ const runFlipOpen = async () => {
     flyer.style.objectFit = flyerFit
   }
 
+  flyer.style.willChange = 'top, left, width, height, border-radius'
   // Cream fades behind the flyer. The flight starts on this frame.
   setBackdropReady(true)
   if (!flyThumbFirst) {
@@ -2265,7 +2268,7 @@ const runFlipOpen = async () => {
     return
   }
 
-  // Re-measure hero in case layout settled during the fade
+  // Final measure after AR flush — don't remeasure again after cream (layout churn).
   const toAfter = flipHero.getBoundingClientRect()
   const dest = toAfter.width >= 2 ? toAfter : to
 
@@ -2292,6 +2295,7 @@ const runFlipOpen = async () => {
     ease: openEase,
     absolute: true,
     scale: false,
+    force3D: true,
     onComplete: () => {
       flipOpenTween = null
       if (flipOpenWasAborted(gen)) {
@@ -2316,6 +2320,9 @@ const runFlipOpen = async () => {
         contentReady.value = true
         sidesVisible.value = true
         galleryVisible.value = true
+        // Chrome after the flyer lands — keeps the flight on its own layer budget.
+        chromeEnterMotion.value = true
+        flyer.style.willChange = ''
         requestAnimationFrame(() => {
           requestAnimationFrame(() => {
             if (flipOpenWasAborted(gen)) {

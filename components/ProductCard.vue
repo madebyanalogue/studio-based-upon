@@ -6,6 +6,7 @@
         v-bind="linkProps"
         class="product-card__media"
         data-cursor="default"
+        :data-flip-id="flipId ? `media-${flipId}` : undefined"
         :class="{
           'product-card__media--image': hasImage,
           'product-card__media--link': Boolean(href),
@@ -83,6 +84,8 @@ const props = withDefaults(
     item: FormalItem | LibraryItem
     imageUrl: string
     orderLabel?: string
+    /** Stable GSAP Flip id for the media frame (archive grid mode morph). */
+    flipId?: string | null
     /** Lock the card to a single gallery frame (expanded grid tiles). */
     forcedImageIndex?: number | null
     /** Hide scrub / cycle controls. */
@@ -94,6 +97,7 @@ const props = withDefaults(
     expandOnClick?: boolean
   }>(),
   {
+    flipId: null,
     forcedImageIndex: null,
     lockImage: false,
     expandOnClick: false,

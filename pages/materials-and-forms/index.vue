@@ -135,6 +135,7 @@
             :item="row.item"
             :image-url="cardImage(row.item)"
             :order-label="orderLabel(row.item._id)"
+            :flip-id="row.item._id"
             :forced-image-index="row.forcedImageIndex"
             :lock-image="row.lockImage"
             :expand-on-click="EXPAND_GALLERY_ON_CLICK && !row.lockImage"
@@ -1441,28 +1442,43 @@ let gridModeGen = 0
 let scrollLockRelease: (() => void) | null = null
 let scrollSettleGen = 0
 
+const readPageScrollY = () => {
+  const lenis = pageLenis()
+  return Math.max(
+    window.scrollY || 0,
+    document.documentElement.scrollTop || 0,
+    lenis?.animatedScroll ?? 0,
+    lenis?.scroll ?? 0,
+  )
+}
+
+const applyPageScrollY = (y: number) => {
+  const lenis = pageLenis()
+  if (lenis) {
+    lenis.scrollTo(y, { immediate: true, force: true })
+    lenis.isScrolling = false
+  }
+  window.scrollTo({ top: y, left: 0, behavior: 'auto' })
+  document.documentElement.scrollTop = y
+}
+
 const setGridMode = (uniform: boolean) => {
   if (evenGrid.value === uniform) return
   gridMode.value = uniform ? 'uniform' : 'organic'
   holdDocumentHeight()
-  const lenis = pageLenis()
   const grid = gridEl.value
   if (!import.meta.client || !grid || prefersReducedMotion()) {
     evenGrid.value = uniform
     void nextTick(() => finishGridScroll(false))
     return
   }
-  // Move the image frame, not the whole card. The caption under it is a
-  // fixed height, so scaling the card stretches the picture and snaps at the end.
+  // Flip media/spacer frames so position + aspect (width/height) tween together.
   const wideEven = window.matchMedia('(min-width: 1400px)').matches
   const spacerSel = wideEven
     ? '.products__spacer:not(.is-filtered-out)'
     : '.products__spacer:not(.is-filtered-out):not(.products__spacer--hole)'
-  const targets = Array.from(
-    grid.querySelectorAll<HTMLElement>(
-      `.product-card:not(.is-filtered-out) .product-card__media, ${spacerSel}`,
-    ),
-  )
+  const targetSel = `.product-card:not(.is-filtered-out) .product-card__media[data-flip-id], ${spacerSel}`
+  const targets = Array.from(grid.querySelectorAll<HTMLElement>(targetSel))
   if (!targets.length) {
     evenGrid.value = uniform
     void nextTick(() => finishGridScroll(false))
@@ -1471,7 +1487,7 @@ const setGridMode = (uniform: boolean) => {
   const gen = ++gridModeGen
   gsap.killTweensOf(targets)
   targets.forEach((el) => {
-    el.style.transform = ''
+    gsap.set(el, { clearProps: 'transform,width,height,top,left,right,bottom,position,margin' })
   })
 
   const gridMetas = () =>
@@ -1524,39 +1540,39 @@ const setGridMode = (uniform: boolean) => {
   const narrowGrid = window.matchMedia('(max-width: 767px)').matches
   const startFlip = () => {
     if (gen !== gridModeGen) return
-    // Flip stores viewport rects. Scroll must not move between getState and
-    // Flip.from — a Lenis glide here made tiles jump into the sticky header
-    // when uniform → organic shortened the page.
-    const lockedY = Math.max(
-      window.scrollY || 0,
-      lenis?.animatedScroll ?? lenis?.scroll ?? 0,
-    )
-    if (lenis) lenis.isScrolling = false
+    // One Flip for AR + holes + columns. Freeze scroll so Lenis can't clamp
+    // between getState and from (that was the jump up the page).
+    const lockedY = readPageScrollY()
+    const root = document.documentElement
+    const prevOverflow = root.style.overflow
+    applyPageScrollY(lockedY)
+    root.style.overflow = 'hidden'
     const state = Flip.getState(targets)
     evenGrid.value = uniform
     gridAnimating.value = true
     void nextTick(() => {
-      if (gen !== gridModeGen) return
-      if (lenis) {
-        lenis.scrollTo(lockedY, { immediate: true, force: true })
-        lenis.isScrolling = false
-      } else {
-        window.scrollTo({ top: lockedY, left: 0, behavior: 'auto' })
+      if (gen !== gridModeGen) {
+        root.style.overflow = prevOverflow
+        return
       }
+      applyPageScrollY(lockedY)
+      void grid.offsetHeight
       if (narrowGrid) pinMeta('0')
+      const liveTargets = Array.from(grid.querySelectorAll<HTMLElement>(targetSel))
       Flip.from(state, {
+        targets: liveTargets.length ? liveTargets : targets,
         duration: 0.75,
         ease: 'power3.inOut',
         absolute: false,
-        // Size the frame, don't scale it — scaleX/scaleY would stretch the photo.
         scale: false,
         onEnter: (elements) => {
           gsap.fromTo(elements, { opacity: 0 }, { opacity: 1, duration: 0.45, ease: 'power2.out' })
         },
         onComplete: () => {
           if (gen !== gridModeGen) return
+          root.style.overflow = prevOverflow
+          applyPageScrollY(lockedY)
           gridAnimating.value = false
-          // Settle scroll only after the tiles have landed.
           finishGridScroll(true)
           if (!narrowGrid) return
           fadeMeta(1, releaseMeta)
@@ -1634,6 +1650,8 @@ const holdDocumentHeight = () => {
   const height = Math.max(root.scrollHeight, document.body.scrollHeight)
   root.style.minHeight = `${height}px`
   root.style.overflowAnchor = 'none'
+  // Lenis caches scroll limits — refresh so the minHeight actually prevents clamp.
+  pageLenis()?.dimensions.resize()
   scrollLockRelease = () => {
     root.style.minHeight = ''
     root.style.overflowAnchor = ''

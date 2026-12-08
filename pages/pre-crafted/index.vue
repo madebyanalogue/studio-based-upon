@@ -1143,11 +1143,18 @@ function itemProgress(id: string) {
 /** Map an element's travel across the viewport to 0–1 scrub progress. */
 function progressForElement(el: Element) {
   const rect = el.getBoundingClientRect()
-  const vw = window.innerWidth || 1
-  const start = vw
-  const end = -rect.width
+  if (isDesktop.value) {
+    const vw = window.innerWidth || 1
+    const start = vw
+    const end = -rect.width
+    const span = start - end || 1
+    return Math.min(1, Math.max(0, (start - rect.left) / span))
+  }
+  const vh = window.innerHeight || 1
+  const start = vh
+  const end = -rect.height
   const span = start - end || 1
-  return Math.min(1, Math.max(0, (start - rect.left) / span))
+  return Math.min(1, Math.max(0, (start - rect.top) / span))
 }
 
 function normalizeScrubProgress(id: string, raw: number) {
