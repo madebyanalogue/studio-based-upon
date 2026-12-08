@@ -1717,10 +1717,7 @@ onMounted(() => {
     const startImmediate = flipSourceStartsImmediately()
     if (fromFinish) setBackdropReady(true)
     // Cart / archive / finish: fly the on-screen thumb now; hero sharpens mid-flight.
-    if (
-      (heroRef.value && (heroRef.value.complete || startImmediate || fromFinish)) ||
-      (fromFinish && heroRef.value)
-    ) {
+    if (heroRef.value && (heroRef.value.complete || startImmediate)) {
       void runFlipOpen()
     } else if (!activeEntry.value) revealWithoutFlip()
   })
@@ -2110,16 +2107,21 @@ const runFlipOpen = async () => {
   // Animate chrome in after the flyer lands (not on hard-load / standalone).
   chromeEnterMotion.value = true
 
-  // Source is already locked at hover look from open() — keep it through load
-  source.style.transition = 'none'
-  source.style.opacity = '1'
-  source.style.filter = 'grayscale(0)'
-
   const fromArchive = flipSourceIsArchiveGrid()
   const fromCart = flipSourceIsCart()
   const fromPrecrafted = flipSourceIsPrecrafted()
   /** Fly the on-screen bitmap; sharpen under the flyer after landing. */
   const flyThumbFirst = fromArchive || fromCart
+  const earlyFlyer = document.querySelector<HTMLElement>('[data-pdp-open-flyer]')
+
+  // Source is already locked at hover look from open() — keep it through load
+  // unless the click-frame cover flyer already hid it.
+  if (!earlyFlyer) {
+    source.style.transition = 'none'
+    source.style.opacity = '1'
+    source.style.filter = 'grayscale(0)'
+  }
+
   const entry = galleryEntries.value[selectedIndex.value]
   // Seed the PDP frame from the decoded thumb so Flip has a real
   // destination without waiting on the hero file.
@@ -2177,12 +2179,19 @@ const runFlipOpen = async () => {
       heroSrc ||
       thumbSrc
 
-  const flyer = document.createElement('img')
-  flyer.src = flipSrc
-  flyer.alt = ''
-  flyer.decoding = 'async'
-  flyer.setAttribute('aria-hidden', 'true')
-  flyer.setAttribute('data-pdp-open-flyer', '')
+  // Prefer the click-frame cover flyer (thumb already ported); else build one.
+  let flyer = document.querySelector<HTMLImageElement>('[data-pdp-open-flyer]')
+  const reusedFlyer = !!flyer
+  if (!flyer) {
+    flyer = document.createElement('img')
+    flyer.src = flipSrc
+    flyer.alt = ''
+    flyer.decoding = 'async'
+    flyer.setAttribute('aria-hidden', 'true')
+    flyer.setAttribute('data-pdp-open-flyer', '')
+  } else if (!flyer.src && flipSrc) {
+    flyer.src = flipSrc
+  }
   // Cached cart/archive thumbs resolve immediately; never fly an empty bitmap.
   if (!flyer.complete) await waitForImage(flyer)
   if (flipOpenWasAborted(gen)) {
@@ -2190,7 +2199,9 @@ const runFlipOpen = async () => {
     return
   }
 
-  const from = source.getBoundingClientRect()
+  const from = reusedFlyer
+    ? flyer.getBoundingClientRect()
+    : source.getBoundingClientRect()
   const to = flipHero.getBoundingClientRect()
 
   if (from.width < 2 || to.width < 2) {
@@ -2207,28 +2218,33 @@ const runFlipOpen = async () => {
     flyThumbFirst || sourceFit === 'contain'
       ? 'cover'
       : sourceFit
-  const fromRadius = sourceRadiusPx(source)
+  const fromRadius = reusedFlyer
+    ? Number.parseFloat(flyer.style.borderRadius) || sourceRadiusPx(source)
+    : sourceRadiusPx(source)
   const toRadius = frameRadiusPx(flipHero)
-  Object.assign(flyer.style, {
-    position: 'fixed',
-    top: `${from.top}px`,
-    left: `${from.left}px`,
-    width: `${from.width}px`,
-    height: `${from.height}px`,
-    margin: '0',
-    // Keep cover through the flight so the square crop opens into the
-    // natural frame instead of stretching via Flip scaleX/scaleY.
-    objectFit: flyerFit,
-    zIndex: String(PRODUCT_OVERLAY_FLYER_Z),
-    pointerEvents: 'none',
-    overflow: 'hidden',
-    borderRadius: `${fromRadius}px`,
-    opacity: '1',
-  })
-  document.body.appendChild(flyer)
-
-  // Cover with flyer, then hide source + mat — no blank frame / no hover-opacity dip
-  hideFlipSource(source)
+  if (!reusedFlyer) {
+    Object.assign(flyer.style, {
+      position: 'fixed',
+      top: `${from.top}px`,
+      left: `${from.left}px`,
+      width: `${from.width}px`,
+      height: `${from.height}px`,
+      margin: '0',
+      // Keep cover through the flight so the square crop opens into the
+      // natural frame instead of stretching via Flip scaleX/scaleY.
+      objectFit: flyerFit,
+      zIndex: String(PRODUCT_OVERLAY_FLYER_Z),
+      pointerEvents: 'none',
+      overflow: 'hidden',
+      borderRadius: `${fromRadius}px`,
+      opacity: '1',
+    })
+    document.body.appendChild(flyer)
+    // Cover with flyer, then hide source + mat — no blank frame / no hover-opacity dip
+    hideFlipSource(source)
+  } else {
+    flyer.style.objectFit = flyerFit
+  }
 
   // Cream fades behind the flyer. The flight starts on this frame.
   setBackdropReady(true)
@@ -2636,7 +2652,12 @@ watch(
     selectedIndex.value = openImageIndex.value
     await refresh()
     await nextTick()
-    if (heroRef.value?.complete) void runFlipOpen()
+    if (
+      heroRef.value &&
+      (heroRef.value.complete || flipSourceStartsImmediately())
+    ) {
+      void runFlipOpen()
+    }
   },
 )
 

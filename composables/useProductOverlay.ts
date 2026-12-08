@@ -159,6 +159,51 @@ const hideFlipSource = (el: HTMLElement) => {
   hideFlipMats(el)
 }
 
+/**
+ * Cover the clicked thumb with a body-level flyer on the same click frame.
+ * ProductDetail then Flips this node to the hero — full-res loads mid-flight.
+ */
+const spawnOpenCoverFlyer = (source: HTMLElement) => {
+  if (!import.meta.client || isInstantProductOverlay()) return null
+  document.querySelectorAll('[data-pdp-open-flyer]').forEach((el) => el.remove())
+
+  const img =
+    source instanceof HTMLImageElement
+      ? source
+      : source.querySelector('img')
+  const src =
+    (img instanceof HTMLImageElement && (img.currentSrc || img.src)) || ''
+  if (!src) return null
+
+  const from = source.getBoundingClientRect()
+  if (from.width < 2 || from.height < 2) return null
+
+  const radius = Number.parseFloat(getComputedStyle(source).borderRadius) || 0
+  const flyer = document.createElement('img')
+  flyer.src = src
+  flyer.alt = ''
+  flyer.decoding = 'async'
+  flyer.setAttribute('aria-hidden', 'true')
+  flyer.setAttribute('data-pdp-open-flyer', '')
+  Object.assign(flyer.style, {
+    position: 'fixed',
+    top: `${from.top}px`,
+    left: `${from.left}px`,
+    width: `${from.width}px`,
+    height: `${from.height}px`,
+    margin: '0',
+    objectFit: 'cover',
+    zIndex: String(PRODUCT_OVERLAY_FLYER_Z),
+    pointerEvents: 'none',
+    overflow: 'hidden',
+    borderRadius: `${radius}px`,
+    opacity: '1',
+  })
+  document.body.appendChild(flyer)
+  hideFlipSource(source)
+  return flyer
+}
+
 const restoreFlipSource = () => {
   if (!import.meta.client || !flipSourceEl) return
   const el = flipSourceEl
@@ -306,6 +351,8 @@ export const useProductOverlay = () => {
         lockFlipSourceFull(options.source)
         // Keep source visible until ProductDetail has a ready flyer (avoids a blank gap)
         pendingFlip.value = true
+        // Port the on-screen thumb now — Flip continues once the hero frame exists.
+        spawnOpenCoverFlyer(options.source)
       } else {
         clearFlipSource()
         pendingFlip.value = false
@@ -589,6 +636,7 @@ export const useProductOverlay = () => {
     setBackdropReady,
     hideFlipSource,
     restoreFlipSource,
+    spawnOpenCoverFlyer,
     beginFlipOpenGate,
     releaseFlipOpenGate,
     waitForFlipOpenGate,
