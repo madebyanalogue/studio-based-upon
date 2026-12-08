@@ -1133,6 +1133,10 @@ const scrubProgressById = ref<Record<string, number>>({})
 const scrubOriginById = ref<Record<string, number>>({})
 /** Only the most on-screen clip is scrubbed; others freeze to avoid dual-decode jank. */
 const activeScrubId = ref<string | null>(null)
+/** Ignore tiny progress chatter that can't produce a new frame anyway. */
+const SCRUB_PROGRESS_EPSILON = 0.012
+/** Keep the current clip until another clearly dominates (stops edge flicker). */
+const SCRUB_ACTIVE_HYSTERESIS = 1.18
 
 function itemProgress(id: string) {
   // Hold scrub at 0 until this clip has fully loaded.
@@ -1207,7 +1211,9 @@ function syncScrubProgresses() {
 
   let bestId: string | null = null
   let bestScore = -Infinity
+  let currentScore = -Infinity
   const measured: Record<string, number> = {}
+  const currentId = activeScrubId.value
 
   root.querySelectorAll<HTMLElement>('[data-scrub-id]').forEach((el) => {
     const id = el.dataset.scrubId
@@ -1215,21 +1221,41 @@ function syncScrubProgresses() {
     const raw = progressForElement(el)
     measured[id] = normalizeScrubProgress(id, raw)
     const score = visibleScore(el)
+    if (id === currentId) currentScore = score
     if (score > bestScore) {
       bestScore = score
       bestId = id
     }
   })
 
+  // Stick with the current clip unless another is clearly more on-screen.
+  if (
+    currentId &&
+    measured[currentId] !== undefined &&
+    currentScore > -Infinity &&
+    bestId &&
+    bestId !== currentId &&
+    bestScore < currentScore * SCRUB_ACTIVE_HYSTERESIS
+  ) {
+    bestId = currentId
+  }
+
   activeScrubId.value = bestId
 
   if (!bestId || measured[bestId] === undefined) return
 
+  const next = measured[bestId]
+  const prev = scrubProgressById.value[bestId]
   // Only tick the active clip — frozen neighbours keep their last frame.
-  if (scrubProgressById.value[bestId] === measured[bestId]) return
+  if (
+    typeof prev === 'number' &&
+    Math.abs(prev - next) < SCRUB_PROGRESS_EPSILON
+  ) {
+    return
+  }
   scrubProgressById.value = {
     ...scrubProgressById.value,
-    [bestId]: measured[bestId],
+    [bestId]: next,
   }
 }
 

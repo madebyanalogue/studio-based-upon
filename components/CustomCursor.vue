@@ -129,26 +129,37 @@ const MARKS: Record<string, MarkPose> = {
 }
 
 const homeScrollHint = useHomeScrollHint()
+/** Cart stage covers the page, including the close fade. */
+const cartCoversPage = computed(
+  () =>
+    cartOpen.value ||
+    (import.meta.client &&
+      document.documentElement.classList.contains('bucket-stack-open')),
+)
+/** Homepage/typology Scroll cue — off while the cart covers the page. */
+const scrollHintActive = computed(
+  () => homeScrollHint.value && !cartCoversPage.value,
+)
 
 const isMark = computed(() => {
-  if (homeScrollHint.value) return false
+  if (scrollHintActive.value) return false
   const icon = preset.value?.icon
   return icon === 'plus' || icon === 'close'
 })
 
 const sideChevron = computed(() => {
-  if (homeScrollHint.value) return null
+  if (scrollHintActive.value) return null
   const icon = preset.value?.icon
   if (icon === 'arrow-next') return 'next'
   if (icon === 'arrow-prev') return 'prev'
   return null
 })
 
-const isHeart = computed(() => !homeScrollHint.value && preset.value?.icon === 'heart')
+const isHeart = computed(() => !scrollHintActive.value && preset.value?.icon === 'heart')
 /** Stays on while the Enter letters are still typing off after the click. */
 const enterPinned = ref(false)
 const isAdvance = computed(() => {
-  if (homeScrollHint.value || ink.value) return false
+  if (scrollHintActive.value || ink.value) return false
   const tip = preset.value?.tooltip
   return tip === 'Continue' || tip === 'Enter' || enterPinned.value
 })
@@ -231,18 +242,11 @@ const clearTypologyArrival = () => {
   window.clearTimeout(typologyArrivalTimer)
   typologyArrivalTimer = 0
 }
-/** Cart stage covers the typology page, including the close fade. */
-const cartCoversPage = computed(
-  () =>
-    cartOpen.value ||
-    (import.meta.client &&
-      document.documentElement.classList.contains('bucket-stack-open')),
-)
 const cursorLabel = computed(() => {
   if (suppressLabel.value) return ''
   const tip = preset.value?.tooltip || ''
   if (tip === 'Explore') return tip
-  if (homeScrollHint.value) {
+  if (scrollHintActive.value) {
     return onTypology.value ? 'Scroll' : SCROLL_HINT
   }
   if (typologyCloseLabelHeld.value && tip === 'Close') return ''

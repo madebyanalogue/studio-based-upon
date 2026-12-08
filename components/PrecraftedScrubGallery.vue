@@ -24,7 +24,7 @@
         preload="auto"
         disablepictureinpicture
         @loadedmetadata="onVideoMeta"
-        @canplaythrough="onVideoReady"
+        @canplaythrough="onCanPlayThrough"
       />
 
       <div
@@ -106,12 +106,24 @@ const selectedIndex = ref(0)
 const thumbsVisible = ref(false)
 const videoRef = ref<HTMLVideoElement | null>(null)
 const videoDuration = ref(0)
+/** True only after download + decode warm-up; poster stays up until then. */
 const mediaReady = ref(false)
 let scrubBound = false
 let readyEmitted = false
 let seekInFlight = false
 let pendingSeekTime: number | null = null
-let seekedHandler: (() => void) | null = null
+/** Last committed seek — skip tiny deltas that only flash empty frames. */
+let lastSeekTime = -1
+/** Apply at most one seek per animation frame. */
+let progressRaf = 0
+let latestProgress: number | null = null
+let warmToken = 0
+let warming = false
+/** ~24fps frame step; finer seeks just flash decoder gaps. */
+const SEEK_FRAME = 1 / 24
+const SEEK_EPSILON = SEEK_FRAME * 0.4
+/** Sparse warm samples across the clip before we reveal / accept scroll seeks. */
+const WARM_STEPS = [0, 0.25, 0.5, 0.75, 1]
 
 const scrollDriven = computed(
   () => typeof props.progress === 'number' && Number.isFinite(props.progress),
@@ -128,36 +140,110 @@ const scrubReady = computed(() => Boolean(resolvedVideoSrc.value) && mediaReady.
 const canSeek = computed(() => scrubReady.value && props.scrubActive !== false)
 
 const showLoadingLine = computed(
-  () => Boolean(props.isLoading) && !scrubReady.value,
+  () =>
+    !scrubReady.value &&
+    (Boolean(props.isLoading) || Boolean(resolvedVideoSrc.value)),
 )
 
-const loadProgress = computed(() =>
-  typeof props.loadProgress === 'number' && Number.isFinite(props.loadProgress)
-    ? props.loadProgress
-    : 0,
-)
+const loadProgress = computed(() => {
+  if (typeof props.loadProgress === 'number' && Number.isFinite(props.loadProgress)) {
+    // Keep a little headroom for the decode warm-up after the blob lands.
+    if (props.loadProgress >= 1 && !mediaReady.value) return 0.97
+    return props.loadProgress
+  }
+  return 0
+})
 
 function clearSeekQueue() {
-  const video = videoRef.value
-  if (video && seekedHandler) {
-    video.removeEventListener('seeked', seekedHandler)
-  }
-  seekedHandler = null
   seekInFlight = false
   pendingSeekTime = null
+  latestProgress = null
+  if (progressRaf) {
+    cancelAnimationFrame(progressRaf)
+    progressRaf = 0
+  }
+}
+
+function resetMediaState() {
+  warmToken += 1
+  warming = false
+  clearSeekQueue()
+  lastSeekTime = -1
+  mediaReady.value = false
+  videoDuration.value = 0
+  readyEmitted = false
+}
+
+function quantizeTime(time: number, duration: number) {
+  const max = Math.max(0, duration - 0.001)
+  const stepped = Math.round(time / SEEK_FRAME) * SEEK_FRAME
+  return Math.min(max, Math.max(0, stepped))
+}
+
+function waitForSeeked(video: HTMLVideoElement, time: number) {
+  return new Promise<void>((resolve) => {
+    const finish = () => {
+      video.removeEventListener('seeked', onSeeked)
+      resolve()
+    }
+    const onSeeked = () => finish()
+    video.addEventListener('seeked', onSeeked)
+    try {
+      if (Math.abs(video.currentTime - time) <= SEEK_EPSILON) {
+        finish()
+        return
+      }
+      video.currentTime = time
+    } catch {
+      finish()
+    }
+    // Decoder can stall on some blobs; don't block reveal forever.
+    window.setTimeout(finish, 400)
+  })
+}
+
+/** Wait until the browser has actually painted the seeked frame when possible. */
+function waitForPresentedFrame(video: HTMLVideoElement) {
+  return new Promise<void>((resolve) => {
+    const anyVideo = video as HTMLVideoElement & {
+      requestVideoFrameCallback?: (cb: () => void) => number
+    }
+    if (typeof anyVideo.requestVideoFrameCallback === 'function') {
+      let done = false
+      const finish = () => {
+        if (done) return
+        done = true
+        resolve()
+      }
+      anyVideo.requestVideoFrameCallback(() => finish())
+      window.setTimeout(finish, 120)
+      return
+    }
+    requestAnimationFrame(() => resolve())
+  })
+}
+
+async function seekAndPresent(video: HTMLVideoElement, time: number) {
+  if (!video.paused) {
+    try {
+      video.pause()
+    } catch {
+      // ignore
+    }
+  }
+  const nextTime = quantizeTime(time, video.duration || videoDuration.value || time)
+  await waitForSeeked(video, nextTime)
+  lastSeekTime = nextTime
+  await waitForPresentedFrame(video)
 }
 
 function flushSeek(time: number) {
   const video = videoRef.value
-  if (!video || !videoDuration.value) return
+  if (!video || !videoDuration.value || warming) return
 
-  try {
-    video.pause()
-  } catch {
-    // ignore
-  }
-
-  if (Math.abs(video.currentTime - time) <= 0.01) {
+  const nextTime = quantizeTime(time, videoDuration.value)
+  const shown = lastSeekTime >= 0 ? lastSeekTime : video.currentTime
+  if (Math.abs(shown - nextTime) <= SEEK_EPSILON) {
     if (pendingSeekTime !== null) {
       const next = pendingSeekTime
       pendingSeekTime = null
@@ -167,28 +253,23 @@ function flushSeek(time: number) {
   }
 
   seekInFlight = true
-  seekedHandler = () => {
-    const el = videoRef.value
-    if (el && seekedHandler) el.removeEventListener('seeked', seekedHandler)
-    seekedHandler = null
-    seekInFlight = false
-    if (pendingSeekTime === null) return
-    const next = pendingSeekTime
-    pendingSeekTime = null
-    flushSeek(next)
-  }
-  video.addEventListener('seeked', seekedHandler)
-
-  try {
-    video.currentTime = time
-  } catch {
-    clearSeekQueue()
-  }
+  lastSeekTime = nextTime
+  void (async () => {
+    try {
+      await seekAndPresent(video, nextTime)
+    } finally {
+      seekInFlight = false
+      if (pendingSeekTime === null) return
+      const next = pendingSeekTime
+      pendingSeekTime = null
+      flushSeek(next)
+    }
+  })()
 }
 
-/** Pause + set currentTime; coalesce seeks until the previous one finishes. */
+/** Queue a seek; at most one apply per frame, and skip sub-frame deltas. */
 function seekToProgress(progress: number) {
-  if (!canSeek.value) return
+  if (!canSeek.value || warming) return
   const video = videoRef.value
   if (!video || !videoDuration.value) return
   const clamped = Math.min(Math.max(progress, 0), 1)
@@ -203,25 +284,56 @@ function seekToProgress(progress: number) {
 
 const applyProgress = (progress: number) => {
   if (!import.meta.client || !resolvedVideoSrc.value || !canSeek.value) return
-  seekToProgress(progress)
+  latestProgress = progress
+  if (progressRaf) return
+  progressRaf = requestAnimationFrame(() => {
+    progressRaf = 0
+    const next = latestProgress
+    latestProgress = null
+    if (typeof next === 'number') seekToProgress(next)
+  })
 }
 
-function markMediaReady() {
+/**
+ * File bytes are already local (blob), but the decoder still needs a few random
+ * seeks before scroll scrubbing looks solid. Keep the poster up until then.
+ */
+async function warmAndReveal() {
   const video = videoRef.value
-  if (!video) return
-  videoDuration.value = video.duration || 0
-  video.pause()
-  if (!mediaReady.value) {
-    mediaReady.value = true
-    if (canSeek.value && typeof props.progress === 'number') {
-      seekToProgress(props.progress)
-    } else if (canSeek.value) {
-      seekToProgress(0)
+  if (!video || mediaReady.value || warming) return
+
+  const token = ++warmToken
+  warming = true
+  const duration = video.duration || 0
+  videoDuration.value = duration
+  try {
+    try {
+      video.pause()
+    } catch {
+      // ignore
     }
-  }
-  if (!readyEmitted) {
-    readyEmitted = true
-    emit('ready')
+    if (!duration) return
+
+    for (const step of WARM_STEPS) {
+      if (token !== warmToken || videoRef.value !== video) return
+      await seekAndPresent(video, step * duration)
+    }
+
+    const opening =
+      typeof props.progress === 'number' && Number.isFinite(props.progress)
+        ? props.progress
+        : 0
+    if (token !== warmToken || videoRef.value !== video) return
+    await seekAndPresent(video, opening * duration)
+
+    if (token !== warmToken || videoRef.value !== video) return
+    mediaReady.value = true
+    if (!readyEmitted) {
+      readyEmitted = true
+      emit('ready')
+    }
+  } finally {
+    if (token === warmToken) warming = false
   }
 }
 
@@ -229,34 +341,28 @@ const onVideoMeta = () => {
   const video = videoRef.value
   if (!video) return
   videoDuration.value = video.duration || 0
-  video.pause()
-  // Blob sources are fully local — metadata is enough to seek safely.
-  if (resolvedVideoSrc.value.startsWith('blob:')) {
-    markMediaReady()
+  try {
+    video.pause()
+  } catch {
+    // ignore
   }
 }
 
-const onVideoReady = () => {
-  markMediaReady()
+const onCanPlayThrough = () => {
+  void warmAndReveal()
 }
 
 watch(
   () => props.loadedSrc,
   () => {
-    clearSeekQueue()
-    mediaReady.value = false
-    videoDuration.value = 0
-    readyEmitted = false
+    resetMediaState()
   },
 )
 
 watch(
   activeEntry,
   () => {
-    clearSeekQueue()
-    mediaReady.value = false
-    videoDuration.value = 0
-    readyEmitted = false
+    resetMediaState()
   },
   { immediate: true },
 )

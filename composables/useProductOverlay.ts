@@ -178,7 +178,21 @@ const spawnOpenCoverFlyer = (source: HTMLElement) => {
   const from = source.getBoundingClientRect()
   if (from.width < 2 || from.height < 2) return null
 
-  const radius = Number.parseFloat(getComputedStyle(source).borderRadius) || 0
+  // Radius / corner-shape often live on a clip ancestor (curate shells).
+  let radius = Number.parseFloat(getComputedStyle(source).borderRadius) || 0
+  let cornerShape = getComputedStyle(source).getPropertyValue('corner-shape').trim() || 'round'
+  let node: HTMLElement | null = source
+  while (node && node !== document.documentElement) {
+    const style = getComputedStyle(node)
+    const value = Number.parseFloat(style.borderRadius)
+    if (Number.isFinite(value) && value > 0) {
+      radius = value
+      cornerShape = style.getPropertyValue('corner-shape').trim() || 'round'
+      break
+    }
+    node = node.parentElement
+  }
+
   const flyer = document.createElement('img')
   flyer.src = src
   flyer.alt = ''
@@ -197,6 +211,7 @@ const spawnOpenCoverFlyer = (source: HTMLElement) => {
     pointerEvents: 'none',
     overflow: 'hidden',
     borderRadius: `${radius}px`,
+    cornerShape,
     opacity: '1',
   })
   document.body.appendChild(flyer)

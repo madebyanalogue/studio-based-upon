@@ -1944,23 +1944,61 @@ const sourceRadiusPx = (el: HTMLElement | null) => {
   return 0
 }
 
+/** `corner-shape` on the clip ancestor (e.g. curate bevel shells). */
+const sourceCornerShape = (el: HTMLElement | null) => {
+  let node: HTMLElement | null = el
+  while (node && node !== document.documentElement) {
+    const style = getComputedStyle(node)
+    const radius = Number.parseFloat(style.borderRadius)
+    if (Number.isFinite(radius) && radius > 0) {
+      const shape = style.getPropertyValue('corner-shape').trim()
+      return shape || 'round'
+    }
+    node = node.parentElement
+  }
+  return 'round'
+}
+
 const frameRadiusPx = (el: HTMLElement | null | undefined) => {
   const raw = pdpFrameRadius(el)
   const value = Number.parseFloat(raw)
   return Number.isFinite(value) ? value : 0
 }
 
-const tweenCornerRadius = (
+const frameCornerShape = (el: HTMLElement | null | undefined) => {
+  const frame = el?.closest<HTMLElement>('.pdp__hero-frame')
+  if (!frame) return 'round'
+  const shape = getComputedStyle(frame).getPropertyValue('corner-shape').trim()
+  return shape || 'round'
+}
+
+const tweenCorners = (
   flyer: HTMLElement,
-  from: number,
-  to: number,
+  fromRadius: number,
+  toRadius: number,
+  fromShape: string,
+  toShape: string,
   duration: number,
   ease: string,
 ) => {
+  flyer.style.cornerShape = fromShape
   gsap.fromTo(
     flyer,
-    { borderRadius: from },
-    { borderRadius: to, duration, ease, overwrite: 'auto' },
+    { borderRadius: fromRadius },
+    {
+      borderRadius: toRadius,
+      duration,
+      ease,
+      overwrite: 'auto',
+      // corner-shape doesn't interpolate — switch mid-flight with the radius ease.
+      onUpdate() {
+        const progress = (this as gsap.core.Tween).progress()
+        flyer.style.cornerShape = progress < 0.55 ? fromShape : toShape
+      },
+      onComplete() {
+        flyer.style.cornerShape = toShape
+      },
+    },
   )
 }
 
@@ -2113,9 +2151,10 @@ const runFlipOpen = async () => {
 
   const fromArchive = flipSourceIsArchiveGrid()
   const fromCart = flipSourceIsCart()
+  const fromCurate = flipSourceIsCurate()
   const fromPrecrafted = flipSourceIsPrecrafted()
   /** Fly the on-screen bitmap; sharpen under the flyer after landing. */
-  const flyThumbFirst = fromArchive || fromCart
+  const flyThumbFirst = fromArchive || fromCart || fromCurate
   const earlyFlyer = document.querySelector<HTMLElement>('[data-pdp-open-flyer]')
   // Chrome enters on land — animating it during the flight fights the flyer for frames.
   if (!flyThumbFirst) chromeEnterMotion.value = true
@@ -2224,6 +2263,10 @@ const runFlipOpen = async () => {
     ? Number.parseFloat(flyer.style.borderRadius) || sourceRadiusPx(source)
     : sourceRadiusPx(source)
   const toRadius = frameRadiusPx(flipHero)
+  const fromShape = reusedFlyer
+    ? flyer.style.cornerShape || sourceCornerShape(source)
+    : sourceCornerShape(source)
+  const toShape = frameCornerShape(flipHero)
   if (!reusedFlyer) {
     Object.assign(flyer.style, {
       position: 'fixed',
@@ -2239,6 +2282,7 @@ const runFlipOpen = async () => {
       pointerEvents: 'none',
       overflow: 'hidden',
       borderRadius: `${fromRadius}px`,
+      cornerShape: fromShape,
       opacity: '1',
     })
     document.body.appendChild(flyer)
@@ -2246,6 +2290,7 @@ const runFlipOpen = async () => {
     hideFlipSource(source)
   } else {
     flyer.style.objectFit = flyerFit
+    if (!flyer.style.cornerShape) flyer.style.cornerShape = fromShape
   }
 
   flyer.style.willChange = 'top, left, width, height, border-radius'
@@ -2284,7 +2329,8 @@ const runFlipOpen = async () => {
   if (fromArchive) signalArchiveMotion('open')
 
   const fromTypology = flipSourceIsTypology()
-  const archiveFlip = fromArchive || fromTypology || fromPrecrafted || fromCart
+  const archiveFlip =
+    fromArchive || fromTypology || fromPrecrafted || fromCart || fromCurate
   const openDuration = archiveFlip ? ARCHIVE_PDP_OPEN_S : PRODUCT_OVERLAY_FLIP_OPEN_S
   const openEase = archiveFlip ? ARCHIVE_PDP_OPEN_EASE : 'power2.inOut'
 
@@ -2348,7 +2394,7 @@ const runFlipOpen = async () => {
       }
     },
   })
-  tweenCornerRadius(flyer, fromRadius, toRadius, openDuration, openEase)
+  tweenCorners(flyer, fromRadius, toRadius, fromShape, toShape, openDuration, openEase)
 }
 
 const runFlipClose = async () => {
@@ -2514,6 +2560,8 @@ const runFlipClose = async () => {
     flyer.alt = ''
     flyer.setAttribute('aria-hidden', 'true')
     flyer.setAttribute('data-pdp-close-flyer', '')
+    const closeStartRadius = frameRadiusPx(hero)
+    const closeStartShape = frameCornerShape(hero)
     Object.assign(flyer.style, {
       position: 'fixed',
       top: `${from.top}px`,
@@ -2525,7 +2573,8 @@ const runFlipClose = async () => {
       zIndex: String(PRODUCT_OVERLAY_FLYER_Z),
       pointerEvents: 'none',
       overflow: 'hidden',
-      borderRadius: `${frameRadiusPx(hero)}px`,
+      borderRadius: `${closeStartRadius}px`,
+      cornerShape: closeStartShape,
     })
     // Decode before the hero is hidden — an empty flyer leaves a frame of background.
     if (!(flyer as HTMLImageElement).complete) await waitForImage(flyer as HTMLImageElement)
@@ -2541,6 +2590,8 @@ const runFlipClose = async () => {
   const state = Flip.getState(flyer)
   const closeFromRadius = frameRadiusPx(hero)
   const closeToRadius = sourceRadiusPx(source)
+  const closeFromShape = frameCornerShape(hero)
+  const closeToShape = sourceCornerShape(source)
 
   gsap.set(flyer, {
     top: to.top,
@@ -2553,12 +2604,13 @@ const runFlipClose = async () => {
   const archiveClose = flipSourceIsArchiveGrid()
   const typologyClose = flipSourceIsTypology()
   const precraftedClose = flipSourceIsPrecrafted()
+  const curateClose = flipSourceIsCurate()
   const immediateClose = flipSourceStartsImmediately()
   if (archiveClose) signalArchiveMotion('close')
 
   const cartClose = flipSourceIsCart()
   const archiveFlipClose =
-    archiveClose || typologyClose || precraftedClose || cartClose
+    archiveClose || typologyClose || precraftedClose || cartClose || curateClose
   const closeDuration = archiveFlipClose ? ARCHIVE_PDP_CLOSE_S : PRODUCT_OVERLAY_FLIP_CLOSE_S
   const closeEase = archiveFlipClose ? ARCHIVE_PDP_CLOSE_EASE : 'power2.out'
 
@@ -2589,7 +2641,15 @@ const runFlipClose = async () => {
       dismissFlyer(flyer)
     },
   })
-  tweenCornerRadius(flyer, closeFromRadius, closeToRadius, closeDuration, closeEase)
+  tweenCorners(
+    flyer,
+    closeFromRadius,
+    closeToRadius,
+    closeFromShape,
+    closeToShape,
+    closeDuration,
+    closeEase,
+  )
 }
 
 const onHeroLoad = () => {

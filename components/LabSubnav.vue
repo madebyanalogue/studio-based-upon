@@ -28,6 +28,7 @@ const links = [
   { to: '/d3', label: 'D3' },
   { to: '/d4', label: 'D4' },
   { to: '/d3-pick', label: 'D3 pick' },
+  { to: '/materials-and-forms-mwg', label: 'M&F MWG grid' },
 ] as const
 
 const isActive = (to: string) =>

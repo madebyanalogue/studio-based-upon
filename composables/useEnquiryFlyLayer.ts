@@ -8,8 +8,10 @@ export type EnquiryFlyBox = {
   height: number
 }
 
-const FLY_BEHIND = '450'
-const FLY_FRONT = '470'
+/** Under the enquiry dialog (540) once flyers have handed off to the grid. */
+const FLY_BEHIND = '530'
+/** Above the enquiry dialog so the gather/pile stays visible as the form fades in. */
+const FLY_FRONT = '560'
 
 let layer: HTMLDivElement | null = null
 

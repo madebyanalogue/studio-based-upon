@@ -6,7 +6,7 @@
       'header--scroll-hidden': headerScrollHidden,
       'header--menu-open': menuOpen,
       'header--precrafted': onPrecrafted,
-      'header--cart-open': isOpen,
+      'header--cart-open': headerCartCovered,
     }"
   >
     <div class="header__inner">
@@ -294,6 +294,9 @@ const {
   createMoodboard,
   switchActiveMoodboard,
 } = useBucket()
+/** True while the cart is open or still fading out. */
+const stackCoversPage = useState('bucket-stack-covers-page', () => false)
+const headerCartCovered = computed(() => isOpen.value || stackCoversPage.value)
 const { closeBoardsPanel } = useBoards()
 const { isDark, toggleTheme } = useTheme()
 const route = useRoute()
@@ -537,7 +540,8 @@ const onNewSelection = () => {
     left 0.4s cubic-bezier(0.22, 1, 0.36, 1),
     right 0.35s cubic-bezier(0.22, 1, 0.36, 1),
     background var(--theme-ms) var(--theme-ease),
-    color var(--theme-ms) var(--theme-ease);
+    color var(--theme-ms) var(--theme-ease),
+    opacity 0.45s ease 0.2s;
 }
 
 .header__sheet {
@@ -546,10 +550,21 @@ const onNewSelection = () => {
     color var(--theme-ms) var(--theme-ease);
 }
 
-/* Sit under the cart cream so the site nav doesn't paint over the grid. */
+/* Fade with the page so the WebGL field reads through the open cart.
+   Hold through stage teardown; fade back in only after cover clears. */
 .header--cart-open {
   z-index: 250;
   pointer-events: none;
+  opacity: 0;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  transition:
+    left 0.4s cubic-bezier(0.22, 1, 0.36, 1),
+    right 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+    background var(--theme-ms) var(--theme-ease),
+    color var(--theme-ms) var(--theme-ease),
+    opacity 0.35s ease;
 }
 
 .header__nav {
@@ -714,7 +729,7 @@ html.archive-header-shift .header--product-page .header__wordmark {
   font-size: var(--text-xs);
   color: var(--charcoal);
   border: 1px solid var(--grid-line);
-  border-radius: 4px;
+  border-radius: 0;
   background: transparent;
   opacity: 1;
   white-space: nowrap;
@@ -805,7 +820,7 @@ html.archive-header-shift .header--product-page .header__wordmark {
   padding: 0;
   background: var(--background-color, var(--cream));
   border: 1px solid var(--grid-line);
-  border-radius: 4px;
+  border-radius: 0;
 }
 
 .header__selection-option {
@@ -814,7 +829,7 @@ html.archive-header-shift .header--product-page .header__wordmark {
   margin: 0;
   padding: 0.4rem 0.55rem;
   border: 0;
-  border-radius: 3px;
+  border-radius: 0;
   background: transparent;
   color: var(--muted);
   font: inherit;
@@ -939,7 +954,7 @@ html.archive-header-shift .header--product-page .header__wordmark {
   padding: 0.25rem;
   background: var(--elevated-bg, var(--cream));
   border: 1px solid var(--grid-line);
-  border-radius: 4px;
+  border-radius: 0;
   box-shadow: none;
 }
 
@@ -949,7 +964,7 @@ html.archive-header-shift .header--product-page .header__wordmark {
   margin: 0;
   padding: 0.4rem 0.55rem;
   border: 0;
-  border-radius: 3px;
+  border-radius: 0;
   background: transparent;
   color: var(--muted);
   font-size: var(--text-xs);
@@ -975,7 +990,7 @@ html.archive-header-shift .header--product-page .header__wordmark {
 .header__boards-option--new {
   margin-top: 0.15rem;
   border-top: 1px solid var(--grid-line);
-  border-radius: 0 0 3px 3px;
+  border-radius: 0;
   color: var(--charcoal);
 }
 
@@ -1302,8 +1317,12 @@ html.archive-header-shift .header--product-page .header__wordmark {
   }
 
   .header--cart-open {
-    z-index: 500;
-    pointer-events: auto;
+    z-index: 250;
+    pointer-events: none;
+    opacity: 0;
+    background: transparent !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
   }
 
   .header--menu-open {

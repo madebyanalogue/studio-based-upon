@@ -97,7 +97,7 @@ onBeforeUnmount(() => {
   margin: 0;
   padding: 4px;
   border: 1px solid var(--grid-line);
-  border-radius: 999px;
+  border-radius: 0;
   background: color-mix(in srgb, var(--background-color, var(--cream)) 88%, transparent);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
@@ -108,7 +108,7 @@ onBeforeUnmount(() => {
   top: 4px;
   bottom: 4px;
   left: 0;
-  border-radius: 999px;
+  border-radius: 0;
   background: var(--charcoal);
   pointer-events: none;
 }
@@ -125,7 +125,7 @@ onBeforeUnmount(() => {
   margin: 0;
   padding: 0.45rem 1.05rem;
   border: 0;
-  border-radius: 999px;
+  border-radius: 0;
   background: transparent;
   color: var(--charcoal);
   cursor: pointer;

@@ -1159,6 +1159,13 @@ const narrowCart = ref(
 )
 /** Stage DOM mounted (grid stays until fade-out finishes). */
 const stagePresent = ref(false)
+/** Shared with AppHeader — stay hidden until the stage has finished closing. */
+const stackCoversPage = useState('bucket-stack-covers-page', () => false)
+const syncStackCover = (covers: boolean) => {
+  stackCoversPage.value = covers
+  if (!import.meta.client) return
+  document.documentElement.classList.toggle('bucket-stack-open', covers)
+}
 /** CSS fade class — toggled after mount / before unmount so opacity can transition. */
 const stageVisible = ref(false)
 /** Boards cart painted under composer cream — stack sits below moodboard z-index. */
@@ -8153,10 +8160,7 @@ watch(
 
 watch(isOpen, async (open) => {
   if (!import.meta.client) return
-  document.documentElement.classList.toggle(
-    'bucket-stack-open',
-    open || stagePresent.value,
-  )
+  syncStackCover(open || stagePresent.value)
   if (!open) {
     isEditing.value = false
     softEnter.value = false
@@ -8191,10 +8195,7 @@ watch(isOpen, async (open) => {
 
 watch(stagePresent, (present) => {
   if (!import.meta.client) return
-  document.documentElement.classList.toggle(
-    'bucket-stack-open',
-    present || isOpen.value,
-  )
+  syncStackCover(present || isOpen.value)
   // Nested with PDP / board scroll locks — closing cart won’t unlock
   // while openMoodboard still holds a lock.
   if (present) lockPageScroll()
@@ -8681,7 +8682,7 @@ onBeforeUnmount(() => {
     window.removeEventListener('resize', onWinResize)
     document.removeEventListener('pointerdown', onSelectionMenuPointerDown)
     document.removeEventListener('keydown', onCartKeydown)
-    document.documentElement.classList.remove('bucket-stack-open')
+    syncStackCover(false)
     document.documentElement.classList.remove('stack-column-dragging')
     registerEnquiryFlyBridge(null)
     enquiryParked.value = false
@@ -9671,7 +9672,8 @@ onBeforeUnmount(() => {
 .stack__backdrop {
   position: absolute;
   inset: 0;
-  background: var(--background-color, var(--cream));
+  /* Selections cart: clear so the site WebGL field stays visible; hit-area only. */
+  background: transparent;
   opacity: 0;
   /* Close fade out */
   transition: opacity 0.8s ease;
@@ -9681,6 +9683,13 @@ onBeforeUnmount(() => {
   opacity: 1;
   /* Open fade in */
   transition: opacity 0.35s ease;
+}
+
+/* Boards cart / composer handoff still needs an opaque cream field. */
+.stack--boards-cart .stack__backdrop,
+.stack--boards-revealing .stack__backdrop,
+.stack__stage--under-composer .stack__backdrop {
+  background: var(--background-color, var(--cream));
 }
 
 
@@ -10521,13 +10530,16 @@ onBeforeUnmount(() => {
 }
 
 .stack__toolbar-create--close {
-  background: color-mix(in srgb, var(--charcoal) 16%, var(--background-color, var(--cream)));
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  background: transparent;
   color: var(--charcoal);
+  transition: border-color 0.2s ease, color 0.2s ease;
 }
 
 .stack__toolbar-create--close:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--charcoal) 24%, var(--background-color, var(--cream)));
+  background: transparent;
   color: var(--charcoal);
+  border-color: currentColor;
 }
 
 .stack__toolbar-create-short {
@@ -10764,7 +10776,7 @@ onBeforeUnmount(() => {
   margin: 0;
   padding: 0.45rem 1.05rem;
   border: 1px solid color-mix(in srgb, currentColor 70%, transparent);
-  border-radius: 999px;
+  border-radius: 0;
   background: color-mix(in srgb, var(--background-color, var(--cream)) 88%, transparent);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);

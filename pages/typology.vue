@@ -40,7 +40,10 @@
     <h2
       ref="titleEl"
       class="h3 discover-page__row-title"
-      :class="{ 'discover-page__row-title--pending': !titlePaintReady }"
+      :class="{
+        'discover-page__row-title--pending': !titlePaintReady,
+        'discover-page__row-title--front': titleFront,
+      }"
       :style="{ filter: titleBaseFilter, WebkitFilter: titleBaseFilter }"
       aria-live="polite"
     >
@@ -86,6 +89,8 @@ let compactQuery: MediaQueryList | null = null
 const TITLE_BLUR_MAX = 75
 const TITLE_GOOEY_OUT_DUR = 0.65
 const TITLE_GOOEY_IN_DUR = 2.4
+/** PDP open — stay with the Flip, same beat as Materials & Forms. */
+const TITLE_PDP_GOOEY_OUT_DUR = 1.2
 // The color matrix hides anything blurrier than this, so the in-tween starts here.
 const TITLE_GOOEY_IN_BLUR = 8
 /** Card travel from the open pose before the heading is fully melted. */
@@ -93,6 +98,10 @@ const TITLE_GOOEY_SCROLL_VH = 1
 /** Fully gone this far before the first item overlaps the heading. */
 const TITLE_GOOEY_CLEARANCE = 28
 
+const {
+  isOpen: productOverlayOpen,
+  flipSourceIsTypology,
+} = useProductOverlay()
 const { page } = useCuratedDiscover()
 const pageLede = computed(
   () =>
@@ -110,8 +119,14 @@ useHead(() => ({
 const titleEl = ref<HTMLElement | null>(null)
 const titleText = ref('')
 const titlePaintReady = ref(false)
+/** Lift the row title above the product overlay while it melts for a PDP open. */
+const titleFront = ref(false)
 const titleFilterId = `typology-title-goo-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
 const titleBaseFilter = `url(#${titleFilterId}) blur(0.25px)`
+/** Product overlay owns the title until it has melted back in. */
+let titleHeldForProduct = false
+let titleRestoreStarted = false
+let titleProductGen = 0
 
 let titleSplitInstance: InstanceType<typeof SplitText> | null = null
 let titleSwapLock = false
@@ -131,7 +146,7 @@ const titleWords = () =>
 
 /** 1 = solid, 0 = melted. Matches the materials & forms scroll scrub. */
 const applyTitleGooey = (effect: number) => {
-  if (titleSwapLock) return
+  if (titleSwapLock || titleHeldForProduct) return
   const t = Math.max(0, Math.min(1, effect))
   const words = titleWords()
   const target = words.length ? words : titleEl.value
@@ -144,6 +159,110 @@ const applyTitleGooey = (effect: number) => {
     filter: `blur(${TITLE_BLUR_MAX * (1 - t)}px)`,
     opacity: t,
   })
+}
+
+const parkTitleSharp = () => {
+  const words = Array.from(titleWords())
+  if (words.length && !prefersReducedMotion()) {
+    gsap.set(words, { filter: 'blur(0px)', opacity: 1 })
+    return
+  }
+  if (titleEl.value) gsap.set(titleEl.value, { opacity: 1 })
+}
+
+/** Melt the typology title away while a product is open, then back on close. */
+const meltTitleForProduct = async () => {
+  if (isCompactNow()) return
+  if (!titlePaintReady.value && !titleText.value) return
+  const gen = ++titleProductGen
+  titleHeldForProduct = true
+  titleRestoreStarted = false
+  titleFront.value = true
+
+  const interrupted = Boolean(titleSwapTween) || titleSwapLock
+  abortTitleSwapTween()
+  titleSwapGen += 1
+  if (interrupted) parkTitleSharp()
+
+  titleSwapLock = true
+  const outWords = Array.from(titleWords())
+  const outTarget = outWords.length ? outWords : titleEl.value
+  if (!outTarget) {
+    titleSwapLock = false
+    if (!titleRestoreStarted) titleFront.value = false
+    return
+  }
+
+  if (prefersReducedMotion()) {
+    gsap.set(outTarget, { opacity: 0 })
+    titleSwapLock = false
+    if (gen !== titleProductGen) return
+    if (!titleRestoreStarted) titleFront.value = false
+    return
+  }
+
+  await gooeyTween(outTarget, {
+    filter: outWords.length ? `blur(${TITLE_BLUR_MAX}px)` : undefined,
+    opacity: 0,
+    duration: TITLE_PDP_GOOEY_OUT_DUR,
+    ease: 'power2.inOut',
+  })
+
+  if (gen !== titleProductGen) return
+  titleSwapLock = false
+  if (!titleRestoreStarted) titleFront.value = false
+}
+
+const restoreTitleAfterProduct = async () => {
+  if (!titleHeldForProduct || titleRestoreStarted) return
+  const gen = titleProductGen
+  titleRestoreStarted = true
+  titleFront.value = true
+
+  const targetEffect = typologyRowsLocked.value ? titleApproachEffect() : 1
+  titleSwapGen += 1
+  abortTitleSwapTween()
+  titleSwapLock = true
+
+  let inWords = Array.from(titleWords())
+  if (!inWords.length && titleText.value && !prefersReducedMotion()) {
+    ensurePlugins()
+    resplitTitleWords()
+    inWords = Array.from(titleWords())
+  }
+  const inTarget = inWords.length ? inWords : titleEl.value
+
+  if (prefersReducedMotion() || !inTarget || targetEffect < 0.05) {
+    titleSwapLock = false
+    titlePaintReady.value = true
+    titleFront.value = false
+    titleHeldForProduct = false
+    titleRestoreStarted = false
+    applyTitleGooey(targetEffect)
+    return
+  }
+
+  gsap.set(inTarget, {
+    filter: inWords.length ? `blur(${TITLE_BLUR_MAX}px)` : undefined,
+    opacity: 0,
+  })
+  titlePaintReady.value = true
+
+  await gooeyTween(inTarget, {
+    filter: inWords.length
+      ? `blur(${TITLE_BLUR_MAX * (1 - targetEffect)}px)`
+      : undefined,
+    opacity: targetEffect,
+    duration: TITLE_GOOEY_IN_DUR * 0.55,
+    ease: 'power3.out',
+  })
+
+  if (gen !== titleProductGen || !titleHeldForProduct) return
+  titleSwapLock = false
+  titleFront.value = false
+  titleHeldForProduct = false
+  titleRestoreStarted = false
+  applyTitleGooey(typologyRowsLocked.value ? titleApproachEffect() : 1)
 }
 
 let titleScrubRaf = 0
@@ -381,6 +500,8 @@ const hideTitleGooey = async () => {
 
 const setHoveredTitle = (title: string | null) => {
   if (isCompactNow()) return
+  // PDP owns the melt until close restore finishes.
+  if (titleHeldForProduct || productOverlayOpen.value) return
   if (title) {
     void swapTitleGooey(title)
     return
@@ -805,6 +926,14 @@ watch(typologyRowsLocked, (locked) => {
   else stopTitleScrub()
 })
 
+watch(productOverlayOpen, (open) => {
+  if (open) {
+    if (flipSourceIsTypology()) void meltTitleForProduct()
+    return
+  }
+  void restoreTitleAfterProduct()
+})
+
 const stopPausedPointer = (event: Event) => {
   event.preventDefault()
   event.stopPropagation()
@@ -907,6 +1036,11 @@ onBeforeUnmount(() => {
   transform: translateY(-50%) translateX(0);
   pointer-events: none;
   will-change: filter, opacity;
+}
+
+/* Above the product overlay (350) while the gooey melts with the Flip. */
+.discover-page__row-title--front {
+  z-index: 450;
 }
 
 .discover-page__row-title--pending {

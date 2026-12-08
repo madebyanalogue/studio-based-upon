@@ -38,7 +38,7 @@
   /* Shared by gallery inset, index/related rails, and stack push */
   --pdp-rail-motion: 0.35s ease-in-out;
 
-  --ui-border-radius: 2px;
+  --ui-border-radius: 0;
 
   --bucket-thumb-width: 130px;
   --dock-gutter: 0px;
@@ -172,6 +172,17 @@ html.bucket-push {
 
 html.bucket-push #app {
   padding-bottom: var(--bucket-push);
+}
+
+/* Cart open: fade page content so the site background field stays visible. */
+.page-wrapper {
+  transition: opacity 0.8s ease;
+}
+
+html.bucket-stack-open .page-wrapper {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.35s ease;
 }
 
 /* Full-bleed canvases stay viewport-locked. Their own controls clear the pile. */

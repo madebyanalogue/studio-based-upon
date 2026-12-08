@@ -127,6 +127,7 @@ export const useSiteSettings = () => {
     { path: '/discover', text: 'Discover' },
     { path: '/typology', text: 'Spaces' },
     { path: '/materials-and-forms', text: 'Materials & Forms' },
+    { path: '/materials-and-forms-mwg', text: 'II' },
     { path: '/curate', text: 'Pairings' },
     { path: '/pre-crafted', text: '(Pre)Crafted' },
     { path: '/about', text: 'About' },

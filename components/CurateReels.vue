@@ -3552,6 +3552,9 @@ onBeforeUnmount(() => {
   min-width: 0;
   height: auto;
   max-height: 100%;
+  border-radius: 15px;
+  corner-shape: bevel;
+  overflow: hidden;
 }
 
 .showcase__slot {
@@ -4330,7 +4333,7 @@ onBeforeUnmount(() => {
   margin: 0;
   padding: 0 1.25rem;
   border: var(--showcase-ctrl-border);
-  border-radius: 100px;
+  border-radius: 0;
   background: transparent;
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
