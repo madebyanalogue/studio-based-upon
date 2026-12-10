@@ -30,7 +30,7 @@
                 <PrecraftedScrubGallery
                   :entries="[section.entry]"
                   :progress="copy === 'main' ? itemProgress(section.id) : 0"
-                  :scrub-active="copy === 'main' && isDesktop && activeScrubId === section.id"
+                  :scrub-active="copy === 'main' && isDesktop && !!scrubbingIds[section.id]"
                   :loaded-src="copy === 'main' && isDesktop ? loadedSrcById[section.id] : null"
                   :load-progress="copy === 'main' ? (loadProgressById[section.id] ?? 0) : 0"
                   :is-loading="copy === 'main' && isDesktop && loadingVideoId === section.id"
@@ -205,7 +205,7 @@
           <PrecraftedScrubGallery
             :entries="[section.entry]"
             :progress="itemProgress(section.id)"
-            :scrub-active="!isDesktop && activeScrubId === section.id"
+            :scrub-active="!isDesktop && !!scrubbingIds[section.id]"
             :loaded-src="!isDesktop ? loadedSrcById[section.id] : null"
             :load-progress="loadProgressById[section.id] ?? 0"
             :is-loading="!isDesktop && loadingVideoId === section.id"
@@ -1131,12 +1131,12 @@ const scrubProgressById = ref<Record<string, number>>({})
  * arrival would otherwise open mid-scrub; we remap from this baseline → 0.
  */
 const scrubOriginById = ref<Record<string, number>>({})
-/** Only the most on-screen clip is scrubbed; others freeze to avoid dual-decode jank. */
-const activeScrubId = ref<string | null>(null)
+/** Clips that should seek with scroll (visible or about to enter). */
+const scrubbingIds = ref<Record<string, true>>({})
 /** Ignore tiny progress chatter that can't produce a new frame anyway. */
-const SCRUB_PROGRESS_EPSILON = 0.012
-/** Keep the current clip until another clearly dominates (stops edge flicker). */
-const SCRUB_ACTIVE_HYSTERESIS = 1.18
+const SCRUB_PROGRESS_EPSILON = 0.004
+/** Start scrubbing before the item fully crosses the viewport edge. */
+const SCRUB_ENTRY_LEAD = 0.35
 
 function itemProgress(id: string) {
   // Hold scrub at 0 until this clip has fully loaded.
@@ -1144,18 +1144,24 @@ function itemProgress(id: string) {
   return scrubProgressById.value[id] ?? 0
 }
 
+/** How far ahead of the viewport edge scrub progress / activation may begin. */
+function scrubLeadPx(size: number, viewport: number) {
+  return Math.min(viewport * SCRUB_ENTRY_LEAD, Math.max(160, size * 0.45))
+}
+
 /** Map an element's travel across the viewport to 0–1 scrub progress. */
 function progressForElement(el: Element) {
   const rect = el.getBoundingClientRect()
   if (isDesktop.value) {
     const vw = window.innerWidth || 1
-    const start = vw
+    // Begin scrub as the item approaches from the right, not after it's in-frame.
+    const start = vw + scrubLeadPx(rect.width, vw)
     const end = -rect.width
     const span = start - end || 1
     return Math.min(1, Math.max(0, (start - rect.left) / span))
   }
   const vh = window.innerHeight || 1
-  const start = vh
+  const start = vh + scrubLeadPx(rect.height, vh)
   const end = -rect.height
   const span = start - end || 1
   return Math.min(1, Math.max(0, (start - rect.top) / span))
@@ -1188,18 +1194,17 @@ function captureScrubOrigins() {
   if (changed) scrubOriginById.value = next
 }
 
-function visibleScore(el: Element) {
+/** True while a clip is on-screen or within the entry lead (about to scroll in). */
+function isScrubCandidate(el: Element) {
   const rect = el.getBoundingClientRect()
   const vw = window.innerWidth || 1
   const vh = window.innerHeight || 1
-  const visibleW = Math.max(0, Math.min(rect.right, vw) - Math.max(rect.left, 0))
-  const visibleH = Math.max(0, Math.min(rect.bottom, vh) - Math.max(rect.top, 0))
-  if (visibleW <= 0 || visibleH <= 0) return -Infinity
-  const centerX = (rect.left + rect.right) / 2
-  const centerY = (rect.top + rect.bottom) / 2
-  const dist = Math.hypot(centerX - vw / 2, centerY - vh / 2)
-  // Prefer larger on-screen area, then closer to viewport centre.
-  return visibleW * visibleH - dist
+  if (isDesktop.value) {
+    const lead = scrubLeadPx(rect.width, vw)
+    return rect.right > -lead && rect.left < vw + lead && rect.bottom > 0 && rect.top < vh
+  }
+  const lead = scrubLeadPx(rect.height, vh)
+  return rect.bottom > -lead && rect.top < vh + lead && rect.right > 0 && rect.left < vw
 }
 
 function syncScrubProgresses() {
@@ -1209,54 +1214,34 @@ function syncScrubProgresses() {
 
   captureScrubOrigins()
 
-  let bestId: string | null = null
-  let bestScore = -Infinity
-  let currentScore = -Infinity
   const measured: Record<string, number> = {}
-  const currentId = activeScrubId.value
+  const nextScrubbing: Record<string, true> = {}
 
   root.querySelectorAll<HTMLElement>('[data-scrub-id]').forEach((el) => {
     const id = el.dataset.scrubId
     if (!id || !loadedSrcById.value[id]) return
-    const raw = progressForElement(el)
-    measured[id] = normalizeScrubProgress(id, raw)
-    const score = visibleScore(el)
-    if (id === currentId) currentScore = score
-    if (score > bestScore) {
-      bestScore = score
-      bestId = id
-    }
+    if (!isScrubCandidate(el)) return
+    measured[id] = normalizeScrubProgress(id, progressForElement(el))
+    nextScrubbing[id] = true
   })
 
-  // Stick with the current clip unless another is clearly more on-screen.
-  if (
-    currentId &&
-    measured[currentId] !== undefined &&
-    currentScore > -Infinity &&
-    bestId &&
-    bestId !== currentId &&
-    bestScore < currentScore * SCRUB_ACTIVE_HYSTERESIS
-  ) {
-    bestId = currentId
-  }
+  const prevScrubbing = scrubbingIds.value
+  const scrubbingChanged =
+    Object.keys(nextScrubbing).length !== Object.keys(prevScrubbing).length ||
+    Object.keys(nextScrubbing).some((id) => !prevScrubbing[id])
+  if (scrubbingChanged) scrubbingIds.value = nextScrubbing
 
-  activeScrubId.value = bestId
-
-  if (!bestId || measured[bestId] === undefined) return
-
-  const next = measured[bestId]
-  const prev = scrubProgressById.value[bestId]
-  // Only tick the active clip — frozen neighbours keep their last frame.
-  if (
-    typeof prev === 'number' &&
-    Math.abs(prev - next) < SCRUB_PROGRESS_EPSILON
-  ) {
-    return
+  let progressChanged = false
+  const nextProgress = { ...scrubProgressById.value }
+  for (const [id, progress] of Object.entries(measured)) {
+    const prev = nextProgress[id]
+    if (typeof prev === 'number' && Math.abs(prev - progress) < SCRUB_PROGRESS_EPSILON) {
+      continue
+    }
+    nextProgress[id] = progress
+    progressChanged = true
   }
-  scrubProgressById.value = {
-    ...scrubProgressById.value,
-    [bestId]: next,
-  }
+  if (progressChanged) scrubProgressById.value = nextProgress
 }
 
 const isDesktop = ref(false)
@@ -1433,16 +1418,6 @@ html.precrafted-loop-lock body {
   --precrafted-start-gap: 80px;
   --text-base:15px;
   position: relative;
-  isolation: isolate;
-}
-
-.precrafted::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background: var(--background-color);
 }
 
 .precrafted-h,

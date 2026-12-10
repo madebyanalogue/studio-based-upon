@@ -11,7 +11,8 @@
           /* pendingFlip only — keep cream while closingFlip fades PDP UI first */
           'product-overlay--flipping': pendingFlip,
           'product-overlay--backdrop': backdropReady,
-          'product-overlay--archive': flipSourceIsArchiveGrid(),
+          'product-overlay--archive':
+            flipSourceIsArchiveGrid() || flipSourceIsPrecrafted(),
           'product-overlay--closing': closingFlip,
         }"
         :style="{
@@ -62,6 +63,7 @@ const {
   closingFlip,
   backdropReady,
   flipSourceIsArchiveGrid,
+  flipSourceIsPrecrafted,
 } = useProductOverlay()
 const { isOpen: bucketOpen, pickerItem, closeDrawer, closePicker } = useBucket()
 

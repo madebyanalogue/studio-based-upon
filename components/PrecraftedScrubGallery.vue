@@ -110,18 +110,18 @@ const videoDuration = ref(0)
 const mediaReady = ref(false)
 let scrubBound = false
 let readyEmitted = false
-let seekInFlight = false
-let pendingSeekTime: number | null = null
-/** Last committed seek — skip tiny deltas that only flash empty frames. */
+/** Last applied scrub time — skip sub-frame chatter. */
 let lastSeekTime = -1
-/** Apply at most one seek per animation frame. */
+/** Apply at most one scrub seek per animation frame. */
 let progressRaf = 0
 let latestProgress: number | null = null
 let warmToken = 0
 let warming = false
-/** ~24fps frame step; finer seeks just flash decoder gaps. */
-const SEEK_FRAME = 1 / 24
-const SEEK_EPSILON = SEEK_FRAME * 0.4
+/** After poster→video handoff, ignore seek chatter for a beat. */
+let revealHoldUntil = 0
+/** Soft quantize so scroll chatter doesn't thrash the decoder. */
+const SEEK_FRAME = 1 / 48
+const SEEK_EPSILON = SEEK_FRAME * 0.35
 /** Sparse warm samples across the clip before we reveal / accept scroll seeks. */
 const WARM_STEPS = [0, 0.25, 0.5, 0.75, 1]
 
@@ -155,8 +155,6 @@ const loadProgress = computed(() => {
 })
 
 function clearSeekQueue() {
-  seekInFlight = false
-  pendingSeekTime = null
   latestProgress = null
   if (progressRaf) {
     cancelAnimationFrame(progressRaf)
@@ -167,6 +165,7 @@ function clearSeekQueue() {
 function resetMediaState() {
   warmToken += 1
   warming = false
+  revealHoldUntil = 0
   clearSeekQueue()
   lastSeekTime = -1
   mediaReady.value = false
@@ -178,6 +177,35 @@ function quantizeTime(time: number, duration: number) {
   const max = Math.max(0, duration - 0.001)
   const stepped = Math.round(time / SEEK_FRAME) * SEEK_FRAME
   return Math.min(max, Math.max(0, stepped))
+}
+
+function pauseVideo(video: HTMLVideoElement) {
+  if (video.paused) return
+  try {
+    video.pause()
+  } catch {
+    // ignore
+  }
+}
+
+function assignCurrentTime(video: HTMLVideoElement, time: number) {
+  const anyVideo = video as HTMLVideoElement & {
+    fastSeek?: (t: number) => void
+  }
+  // Prefer fastSeek when available — better for continuous scrubbing.
+  if (typeof anyVideo.fastSeek === 'function') {
+    try {
+      anyVideo.fastSeek(time)
+      return
+    } catch {
+      // fall through to currentTime
+    }
+  }
+  try {
+    video.currentTime = time
+  } catch {
+    // ignore decoder edge cases mid-scroll
+  }
 }
 
 function waitForSeeked(video: HTMLVideoElement, time: number) {
@@ -193,7 +221,7 @@ function waitForSeeked(video: HTMLVideoElement, time: number) {
         finish()
         return
       }
-      video.currentTime = time
+      assignCurrentTime(video, time)
     } catch {
       finish()
     }
@@ -223,63 +251,33 @@ function waitForPresentedFrame(video: HTMLVideoElement) {
   })
 }
 
+/** Warm-up only — waits for paint so the first reveal isn't an empty frame. */
 async function seekAndPresent(video: HTMLVideoElement, time: number) {
-  if (!video.paused) {
-    try {
-      video.pause()
-    } catch {
-      // ignore
-    }
-  }
+  pauseVideo(video)
   const nextTime = quantizeTime(time, video.duration || videoDuration.value || time)
   await waitForSeeked(video, nextTime)
   lastSeekTime = nextTime
   await waitForPresentedFrame(video)
 }
 
-function flushSeek(time: number) {
-  const video = videoRef.value
-  if (!video || !videoDuration.value || warming) return
-
-  const nextTime = quantizeTime(time, videoDuration.value)
-  const shown = lastSeekTime >= 0 ? lastSeekTime : video.currentTime
-  if (Math.abs(shown - nextTime) <= SEEK_EPSILON) {
-    if (pendingSeekTime !== null) {
-      const next = pendingSeekTime
-      pendingSeekTime = null
-      flushSeek(next)
-    }
-    return
-  }
-
-  seekInFlight = true
-  lastSeekTime = nextTime
-  void (async () => {
-    try {
-      await seekAndPresent(video, nextTime)
-    } finally {
-      seekInFlight = false
-      if (pendingSeekTime === null) return
-      const next = pendingSeekTime
-      pendingSeekTime = null
-      flushSeek(next)
-    }
-  })()
-}
-
-/** Queue a seek; at most one apply per frame, and skip sub-frame deltas. */
+/**
+ * Scroll scrub path: set currentTime immediately (rAF-coalesced upstream).
+ * Waiting for seeked/RVFC here serialized seeks and made scrub feel jumpy.
+ */
 function seekToProgress(progress: number) {
   if (!canSeek.value || warming) return
+  if (revealHoldUntil && performance.now() < revealHoldUntil) return
   const video = videoRef.value
   if (!video || !videoDuration.value) return
-  const clamped = Math.min(Math.max(progress, 0), 1)
-  const time = clamped * videoDuration.value
 
-  if (seekInFlight) {
-    pendingSeekTime = time
-    return
-  }
-  flushSeek(time)
+  pauseVideo(video)
+  const clamped = Math.min(Math.max(progress, 0), 1)
+  const nextTime = quantizeTime(clamped * videoDuration.value, videoDuration.value)
+  const shown = lastSeekTime >= 0 ? lastSeekTime : video.currentTime
+  if (Math.abs(shown - nextTime) <= SEEK_EPSILON) return
+
+  lastSeekTime = nextTime
+  assignCurrentTime(video, nextTime)
 }
 
 const applyProgress = (progress: number) => {
@@ -307,11 +305,7 @@ async function warmAndReveal() {
   const duration = video.duration || 0
   videoDuration.value = duration
   try {
-    try {
-      video.pause()
-    } catch {
-      // ignore
-    }
+    pauseVideo(video)
     if (!duration) return
 
     for (const step of WARM_STEPS) {
@@ -319,14 +313,20 @@ async function warmAndReveal() {
       await seekAndPresent(video, step * duration)
     }
 
+    // Re-read progress after warm — scroll may have moved while we were seeking.
     const opening =
       typeof props.progress === 'number' && Number.isFinite(props.progress)
         ? props.progress
         : 0
     if (token !== warmToken || videoRef.value !== video) return
     await seekAndPresent(video, opening * duration)
+    // One more paint so the reveal frame is actually on screen under the poster.
+    await waitForPresentedFrame(video)
 
     if (token !== warmToken || videoRef.value !== video) return
+    lastSeekTime = quantizeTime(opening * duration, duration)
+    // Suppress the scrubReady watcher from yanking currentTime on this frame.
+    revealHoldUntil = performance.now() + 90
     mediaReady.value = true
     if (!readyEmitted) {
       readyEmitted = true
@@ -508,19 +508,21 @@ onBeforeUnmount(() => {
 
 .scrub-gallery__poster {
   position: relative;
-  z-index: 1;
-  transition: opacity 0.35s ease;
+  z-index: 2;
+  /* Poster stays put until the scrub frame is painted underneath, then fades. */
+  transition: opacity 0.28s ease;
 }
 
 .scrub-gallery__poster--hidden {
   opacity: 0;
+  pointer-events: none;
 }
 
 .scrub-gallery__video {
   position: absolute;
   left: 50%;
   top: 50%;
-  z-index: 0;
+  z-index: 1;
   width: auto;
   height: 100%;
   max-height: 100%;
@@ -528,11 +530,11 @@ onBeforeUnmount(() => {
   background: transparent;
   opacity: 0;
   transform: translate(-50%, -50%);
-  transition: opacity 0.35s ease;
+  /* Appear under the poster instantly — dual fades were flashing a blank beat. */
+  transition: none;
 }
 
 .scrub-gallery__video--ready {
-  z-index: 2;
   opacity: 1;
 }
 

@@ -2154,7 +2154,7 @@ const runFlipOpen = async () => {
   const fromCurate = flipSourceIsCurate()
   const fromPrecrafted = flipSourceIsPrecrafted()
   /** Fly the on-screen bitmap; sharpen under the flyer after landing. */
-  const flyThumbFirst = fromArchive || fromCart || fromCurate
+  const flyThumbFirst = fromArchive || fromCart || fromCurate || fromPrecrafted
   const earlyFlyer = document.querySelector<HTMLElement>('[data-pdp-open-flyer]')
   // Chrome enters on land — animating it during the flight fights the flyer for frames.
   if (!flyThumbFirst) chromeEnterMotion.value = true
@@ -2180,8 +2180,8 @@ const runFlipOpen = async () => {
     galleryAspects[entry.id] = source.naturalWidth / source.naturalHeight
   }
 
-  // Finish / typology still wait on the hero. Archive + cart fly the thumb.
-  if (!fromPrecrafted && !flyThumbFirst) await waitForImage(hero)
+  // Typology still waits on the hero. Finish / archive / cart fly the thumb.
+  if (!flyThumbFirst) await waitForImage(hero)
   if (flipOpenWasAborted(gen)) return
 
   // Flush the seeded --pdp-ar (one tick + paint) so Flip measures the real
@@ -2227,13 +2227,13 @@ const runFlipOpen = async () => {
     flyer = document.createElement('img')
     flyer.src = flipSrc
     flyer.alt = ''
-    flyer.decoding = 'async'
+    flyer.decoding = 'sync'
     flyer.setAttribute('aria-hidden', 'true')
     flyer.setAttribute('data-pdp-open-flyer', '')
   } else if (!flyer.src && flipSrc) {
     flyer.src = flipSrc
   }
-  // Cached cart/archive thumbs resolve immediately; never fly an empty bitmap.
+  // Cached finish/archive thumbs resolve immediately; never fly an empty bitmap.
   if (!flyer.complete) await waitForImage(flyer)
   if (flipOpenWasAborted(gen)) {
     discardOpenFlyer(flyer)
@@ -2289,12 +2289,20 @@ const runFlipOpen = async () => {
     // Cover with flyer, then hide source + mat — no blank frame / no hover-opacity dip
     hideFlipSource(source)
   } else {
-    flyer.style.objectFit = flyerFit
+    // Keep the parked finish/archive crop through takeoff. Switching fit here
+    // flashed a different crop over the thumb before Flip moved.
+    if (!flyer.style.objectFit) flyer.style.objectFit = flyerFit
+    if (source instanceof HTMLImageElement) {
+      const sourcePos = getComputedStyle(source).objectPosition
+      if (sourcePos && !flyer.style.objectPosition) {
+        flyer.style.objectPosition = sourcePos
+      }
+    }
     if (!flyer.style.cornerShape) flyer.style.cornerShape = fromShape
   }
 
   flyer.style.willChange = 'top, left, width, height, border-radius'
-  // Cream fades behind the flyer. The flight starts on this frame.
+  // Cream fades behind the flyer as the flight starts — never while waiting on hero.
   setBackdropReady(true)
   if (!flyThumbFirst) {
     await nextTick()
@@ -2302,11 +2310,6 @@ const runFlipOpen = async () => {
       discardOpenFlyer(flyer)
       return
     }
-  }
-  if (fromPrecrafted && !(flipHero.complete && flipHero.naturalWidth > 0)) {
-    // Page stays up while the nav leaves. Give the hero a short head start.
-    await waitForImageLimited(flipHero)
-    scrollGalleryInitial()
   }
   if (flipOpenWasAborted(gen)) {
     discardOpenFlyer(flyer)

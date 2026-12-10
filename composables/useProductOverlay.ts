@@ -178,6 +178,13 @@ const spawnOpenCoverFlyer = (source: HTMLElement) => {
   const from = source.getBoundingClientRect()
   if (from.width < 2 || from.height < 2) return null
 
+  const sourceStyle = getComputedStyle(
+    img instanceof HTMLImageElement ? img : source,
+  )
+  // Match the on-screen thumb exactly — a cover/contain mismatch flashes before Flip.
+  const objectFit = sourceStyle.objectFit || 'cover'
+  const objectPosition = sourceStyle.objectPosition || 'center center'
+
   // Radius / corner-shape often live on a clip ancestor (curate shells).
   let radius = Number.parseFloat(getComputedStyle(source).borderRadius) || 0
   let cornerShape = getComputedStyle(source).getPropertyValue('corner-shape').trim() || 'round'
@@ -196,7 +203,8 @@ const spawnOpenCoverFlyer = (source: HTMLElement) => {
   const flyer = document.createElement('img')
   flyer.src = src
   flyer.alt = ''
-  flyer.decoding = 'async'
+  // Sync decode so the first paint isn't an empty box over a hidden thumb.
+  flyer.decoding = 'sync'
   flyer.setAttribute('aria-hidden', 'true')
   flyer.setAttribute('data-pdp-open-flyer', '')
   Object.assign(flyer.style, {
@@ -206,7 +214,8 @@ const spawnOpenCoverFlyer = (source: HTMLElement) => {
     width: `${from.width}px`,
     height: `${from.height}px`,
     margin: '0',
-    objectFit: 'cover',
+    objectFit,
+    objectPosition,
     zIndex: String(PRODUCT_OVERLAY_FLYER_Z),
     pointerEvents: 'none',
     overflow: 'hidden',
@@ -215,7 +224,22 @@ const spawnOpenCoverFlyer = (source: HTMLElement) => {
     opacity: '1',
   })
   document.body.appendChild(flyer)
-  hideFlipSource(source)
+
+  // Same bitmap as the visible thumb is usually already decoded — cover in this
+  // turn so the overlay can't flash through before Flip starts.
+  let hidden = false
+  const coverSource = () => {
+    if (hidden) return
+    hidden = true
+    hideFlipSource(source)
+  }
+  if (flyer.complete && flyer.naturalWidth > 0) {
+    coverSource()
+  } else {
+    flyer.addEventListener('load', coverSource, { once: true })
+    flyer.addEventListener('error', coverSource, { once: true })
+    window.setTimeout(coverSource, 120)
+  }
   return flyer
 }
 
